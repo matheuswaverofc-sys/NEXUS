@@ -1,3 +1,16 @@
+diff --git a/apps/renderer/src/renderer/src/components/layout/AppShell.tsx b/apps/renderer/src/renderer/src/components/layout/AppShell.tsx
+index bad3488..8af69a9 100644
+--- a/apps/renderer/src/renderer/src/components/layout/AppShell.tsx
++++ b/apps/renderer/src/renderer/src/components/layout/AppShell.tsx
+@@ -236,7 +236,7 @@ export function AppShell({ children }: { children: ReactNode }) {
+           position: 'relative',
+         }}
+       >
+-        {showMigrationNotice && <MigrationNotice120 onDismiss={dismissMigrationNotice} />}
++        {false && showMigrationNotice && <MigrationNotice120 onDismiss={dismissMigrationNotice} />}
+         <WindowNotice />
+         <AppUpdateNotice />
+         <StorageNotice />
 diff --git a/apps/renderer/src/renderer/src/components/layout/Sidebar.tsx b/apps/renderer/src/renderer/src/components/layout/Sidebar.tsx
 index 900b13c..206b6ac 100644
 --- a/apps/renderer/src/renderer/src/components/layout/Sidebar.tsx
@@ -11,16 +24,57 @@ index 900b13c..206b6ac 100644
    const compact = sidebarWidth === '60px'
  
    // Remember the last expanded width so the collapse toggle restores the user's
+diff --git a/apps/renderer/src/renderer/src/components/layout/StatusBar.tsx b/apps/renderer/src/renderer/src/components/layout/StatusBar.tsx
+index 71f6bf7..ec2c16d 100644
+--- a/apps/renderer/src/renderer/src/components/layout/StatusBar.tsx
++++ b/apps/renderer/src/renderer/src/components/layout/StatusBar.tsx
+@@ -19,15 +19,12 @@ export function StatusBar() {
+     }
+   }, [])
+ 
+-  // Real renderer heap usage, refreshed periodically (Chromium-only API).
++  // Memória padrão configurada para as instâncias
+   useEffect(() => {
+-    const read = () => {
+-      const m = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory
+-      if (m) setMem(Math.round(m.usedJSHeapSize / 1048576))
+-    }
+-    read()
+-    const id = setInterval(read, 2000)
+-    return () => clearInterval(id)
++    api.config
++      .get()
++      .then((c) => setMem(Math.round((c.defaultMemoryMb / 1024) * 10) / 10))
++      .catch(() => {})
+   }, [])
+ 
+   // Highest Java runtime actually available (detected + managed).
+@@ -74,13 +71,13 @@ export function StatusBar() {
+       {mem != null && (
+         <>
+           <Dot color="var(--gold)" />
+-          <span style={{ color: 'var(--ink-3)' }}>{mem} MB</span>
++          <span style={{ color: 'var(--ink-3)' }}>{mem} GB de RAM alocados</span>
+         </>
+       )}
+ 
+       <div style={{ flex: 1 }} />
+ 
+-      <span style={{ color: 'var(--ink-4)', fontSize: 11 }}>Refract v{__APP_VERSION__}</span>
++      <span style={{ color: 'var(--ink-4)', fontSize: 11 }}>NEXUS v{__APP_VERSION__}</span>
+     </footer>
+   )
+ }
 diff --git a/apps/renderer/src/renderer/src/components/library/NexusOverview.tsx b/apps/renderer/src/renderer/src/components/library/NexusOverview.tsx
 new file mode 100644
-index 0000000..5bcb48a
+index 0000000..b853f13
 --- /dev/null
 +++ b/apps/renderer/src/renderer/src/components/library/NexusOverview.tsx
-@@ -0,0 +1,149 @@
+@@ -0,0 +1,148 @@
 +import { useEffect, useState } from 'react'
 +import { Link } from '@tanstack/react-router'
 +import type { Instance } from '@refract/core'
-+import { PixelScene } from '@/components/ui/PixelScene'
++import { loaderToScene, PixelScene } from '@/components/ui/PixelScene'
 +import { SkinViewer3DLazy } from '@/components/ui/SkinViewer3DLazy'
 +import { api } from '@/lib/api'
 +import { subscribeSkinFaceRefresh } from '@/lib/skin-face'
@@ -106,13 +160,14 @@ index 0000000..5bcb48a
 +          <div className="nx-shade" />
 +          <h1>Minecraft {latest ?? '…'}</h1>
 +          <span className="nx-tag">Versão mais recente</span>
-+          <p>Sempre a última versão oficial do jogo.</p>
++          <p>Sempre a última versão oficial do jogo. Atualizado automaticamente.</p>
 +          <button
-+            className="nx-launch"
++            className="nx-launch nx-play"
 +            onClick={() => void playLatest()}
 +            disabled={!latest || busy}
 +          >
-+            {busy ? 'Preparando…' : `Jogar ${latest ?? ''}`}
++            {busy ? 'PREPARANDO…' : `▶ JOGAR ${latest ?? ''}`}
++            <small>PRONTO PARA JOGAR ⟳</small>
 +          </button>
 +        </section>
 +        <aside className="nx-profile">
@@ -123,8 +178,8 @@ index 0000000..5bcb48a
 +          )}
 +          <strong>{account?.username ?? 'Visitante'}</strong>
 +          {account?.type === 'offline' && <small>Perfil offline</small>}
-+          <Link to="/account" className="nx-launch">
-+            {account ? 'Gerenciar conta' : 'Entrar'}
++          <Link to="/account" className="nx-ghost nx-outline">
++            {account ? 'Gerenciar Conta' : 'Entrar'}
 +          </Link>
 +          <Link to="/skins" className="nx-ghost">
 +            Personagem
@@ -139,7 +194,7 @@ index 0000000..5bcb48a
 +      <div className="nx-head">
 +        <strong>Mais jogadas</strong>
 +        <button className="nx-link" onClick={onToggleAll}>
-+          {showAll ? 'Ocultar instâncias' : 'Ver todas as instâncias'}
++          {showAll ? 'Ocultar instâncias' : 'Ver todas as instâncias ›'}
 +        </button>
 +      </div>
 +      <div className="nx-news">
@@ -151,21 +206,40 @@ index 0000000..5bcb48a
 +            disabled={busyIds.has(inst.id)}
 +            onClick={() => onLaunch(inst)}
 +          >
-+            <span>
-+              {inst.minecraftVersion} {inst.modLoader ?? 'vanilla'}
-+            </span>
++            <div className="nx-thumb">
++              <PixelScene name={loaderToScene(inst.modLoader)} style={{ width: '100%' }} />
++              <span>{inst.modLoader ?? 'Vanilla'}</span>
++            </div>
 +            <strong>{inst.name}</strong>
-+            <small>
-+              {Math.floor(inst.totalTimePlayed / 3600)} h{' '}
-+              {Math.floor((inst.totalTimePlayed % 3600) / 60)} min ·{' '}
-+              {runningIds.has(inst.id) ? 'Parar' : inst.isInstalled ? 'Jogar' : 'Instalar'}
-+            </small>
++            <small>Versão {inst.minecraftVersion}</small>
++            <i>{runningIds.has(inst.id) ? '■' : '▶'}</i>
 +          </button>
 +        ))}
 +      </div>
 +    </>
 +  )
 +}
+diff --git a/apps/renderer/src/renderer/src/lib/theme-engine.ts b/apps/renderer/src/renderer/src/lib/theme-engine.ts
+index 5304d81..c048e5e 100644
+--- a/apps/renderer/src/renderer/src/lib/theme-engine.ts
++++ b/apps/renderer/src/renderer/src/lib/theme-engine.ts
+@@ -2,6 +2,7 @@ import type { ThemeDefinition, LayoutConfig } from './theme-types'
+ import { DEFAULT_LAYOUT } from './theme-types'
+ import { colorAlpha, isDarkColor, opaqueColor } from './theme-color'
+ import { api } from './api'
++import darkTheme from './themes/dark.json'
+ import { logger } from './logger'
+ import { layeredColor, setFrameTheme } from './window-frame'
+ 
+@@ -16,6 +17,8 @@ class ThemeEngine {
+   private backdrop: string | null = 'none'
+ 
+   apply(theme: ThemeDefinition): void {
++    // NEXUS: somente o tema escuro
++    theme = { ...(darkTheme as ThemeDefinition), layout: theme.layout }
+     const root = document.documentElement
+     root.dataset.theme = theme.id
+     root.dataset.hasThemeBg = theme.backgroundImage ? 'true' : 'false'
 diff --git a/apps/renderer/src/renderer/src/main.tsx b/apps/renderer/src/renderer/src/main.tsx
 index 48a1297..3b6096b 100644
 --- a/apps/renderer/src/renderer/src/main.tsx
@@ -1364,12 +1438,46 @@ index 768da38..26fe841 100644
        {/* Jar drop toast */}
        {jarToast && (
          <div
+diff --git a/apps/renderer/src/renderer/src/routes/settings/index.tsx b/apps/renderer/src/renderer/src/routes/settings/index.tsx
+index 583ff67..df99a5f 100644
+--- a/apps/renderer/src/renderer/src/routes/settings/index.tsx
++++ b/apps/renderer/src/renderer/src/routes/settings/index.tsx
+@@ -751,6 +751,7 @@ function Settings() {
+         style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 360px', gap: 18 }}
+       >
+         <div style={{ display: 'grid', gap: 14 }}>
++          <div hidden>
+           <Panel title={t.settings.appearance}>
+             <div style={{ display: 'grid', gap: 12 }}>
+               <Field label={t.settings.accentColor} note={t.settings.accentColorNote}>
+@@ -1064,6 +1065,7 @@ function Settings() {
+               </Field>
+             </div>
+           </Panel>
++          </div>
+ 
+           <Panel title={t.settings.launchBehavior}>
+             <div style={{ display: 'grid', gap: 12 }}>
+diff --git a/apps/renderer/src/renderer/src/stores/language.ts b/apps/renderer/src/renderer/src/stores/language.ts
+index 86411c9..ca33741 100644
+--- a/apps/renderer/src/renderer/src/stores/language.ts
++++ b/apps/renderer/src/renderer/src/stores/language.ts
+@@ -37,8 +37,7 @@ export function effectivePreference(preference: LanguagePreference): LanguagePre
+ }
+ 
+ function resolveLanguage(preference: LanguagePreference): Lang {
+-  const effective = effectivePreference(preference)
+-  return effective === 'system' ? detectSystemLanguage() : effective
++  return isLocaleId('pt-BR') ? 'pt-BR' : detectSystemLanguage([effectivePreference(preference)])
+ }
+ 
+ function applyDocumentLanguage(lang: Lang): void {
 diff --git a/apps/renderer/src/renderer/src/styles/nexus.css b/apps/renderer/src/renderer/src/styles/nexus.css
 new file mode 100644
-index 0000000..6c2a0e0
+index 0000000..03cbf9f
 --- /dev/null
 +++ b/apps/renderer/src/renderer/src/styles/nexus.css
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,182 @@
 +:root {
 +  --bg: #111111 !important;
 +  --surface: #191919 !important;
@@ -1535,6 +1643,23 @@ index 0000000..6c2a0e0
 +.nx-card small, .nx-news p { color: var(--ink-3); margin: 0; }
 +.launcher-sidebar a { border-radius: var(--radius-md); min-height: 44px; }
 +.launcher-sidebar svg { color: var(--ink-2); }
++html, body, .launcher-root { background: radial-gradient(circle at 100% 0, rgba(124,58,237,.14), transparent 40%), #0b0b0e !important; }
++.chrome-top-fill, .launcher-sidebar, .launcher-statusbar { background: #101014 !important; }
++.chrome-top-fill { border-bottom-color: #1f1f26 !important; }
++.launcher-sidebar a[data-status='active'] { background: #7c3aed !important; border-radius: 50% !important; width: 44px; margin-inline: auto; box-shadow: 0 0 14px rgba(124,58,237,.45); }
++.nx-profile, .nx-card { background: #16161c; border: 1px solid #23232b; }
++.nx-hero h1 { font-size: 48px; font-weight: 800; }
++.nx-hero .nx-tag { background: rgba(34,197,94,.22); color: #4ade80; }
++.nx-hero .nx-play { background: #22c55e; color: #06210f; font-size: 20px; padding: 12px 34px; }
++.nx-play small { display: block; font-size: 10px; }
++.nx-outline { border: 1px solid #7c3aed; background: transparent; color: #a78bfa; }
++.nx-head button:last-child { color: #4ade80; }
++.nx-news { grid-template-columns: repeat(4, minmax(0, 1fr)); }
++.nx-card { position: relative; justify-content: flex-start; border-radius: var(--radius-xl); transition: transform .14s cubic-bezier(.2,.8,.2,1), border-color .14s; }
++.nx-card:hover { border-color: #3a3a46; }
++.nx-thumb { position: relative; height: 90px; overflow: hidden; border-radius: var(--radius-md); }
++.nx-thumb span { position: absolute; top: 6px; left: 6px; padding: 2px 8px; border-radius: var(--radius-max); background: #101014; color: #fff; text-transform: capitalize; }
++.nx-card i { position: absolute; right: 12px; bottom: 12px; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-style: normal; background: #22c55e; color: #06210f; }
 diff --git a/apps/tauri/src-tauri/tauri.nexus.conf.json b/apps/tauri/src-tauri/tauri.nexus.conf.json
 new file mode 100644
 index 0000000..1e411ed
@@ -1550,10 +1675,10 @@ index 0000000..1e411ed
 +}
 diff --git a/locales/pt-BR.json b/locales/pt-BR.json
 new file mode 100644
-index 0000000..af8f2e0
+index 0000000..42371f9
 --- /dev/null
 +++ b/locales/pt-BR.json
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,67 @@
 +{
 +  "nav": {
 +    "header": "Navegar",
@@ -1615,6 +1740,10 @@ index 0000000..af8f2e0
 +    "uploadSkin": "Enviar skin",
 +    "classic": "Clássico",
 +    "slim": "Fino"
++  },
++  "statusbar": {
++    "online": "Online",
++    "offline": "Offline"
 +  }
 +}
 \ No newline at end of file
