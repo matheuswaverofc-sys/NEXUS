@@ -1,0 +1,429 @@
+diff --git a/apps/renderer/src/renderer/src/components/layout/Sidebar.tsx b/apps/renderer/src/renderer/src/components/layout/Sidebar.tsx
+index 900b13c..206b6ac 100644
+--- a/apps/renderer/src/renderer/src/components/layout/Sidebar.tsx
++++ b/apps/renderer/src/renderer/src/components/layout/Sidebar.tsx
+@@ -1077,7 +1077,7 @@ export function Sidebar() {
+   const t = useT()
+   const layoutOverrides = useThemeStore((s) => s.layoutOverrides)
+   const setLayoutOverride = useThemeStore((s) => s.setLayoutOverride)
+-  const sidebarWidth = layoutOverrides.sidebarWidth ?? '232px'
++  const sidebarWidth = layoutOverrides.sidebarWidth ?? '60px'
+   const compact = sidebarWidth === '60px'
+ 
+   // Remember the last expanded width so the collapse toggle restores the user's
+diff --git a/apps/renderer/src/renderer/src/components/library/NexusOverview.tsx b/apps/renderer/src/renderer/src/components/library/NexusOverview.tsx
+new file mode 100644
+index 0000000..b5d7150
+--- /dev/null
++++ b/apps/renderer/src/renderer/src/components/library/NexusOverview.tsx
+@@ -0,0 +1,122 @@
++import { useEffect, useState } from 'react'
++import { Link } from '@tanstack/react-router'
++import type { Instance } from '@refract/core'
++import { useT } from '@/i18n'
++import { api } from '@/lib/api'
++import { loadSkinFaceDataUrl, subscribeSkinFaceRefresh } from '@/lib/skin-face'
++
++type Account = Awaited<ReturnType<typeof api.auth.active>>
++
++export function NexusOverview({
++  instance,
++  account,
++  running,
++  launching,
++  news,
++  onLaunch,
++  onEdit,
++  onCreate,
++  onSignedOut,
++}: {
++  instance?: Instance
++  account: Account
++  running: boolean
++  launching: boolean
++  news: { version: string; notes: string[] }[]
++  onLaunch: () => void
++  onEdit: () => void
++  onCreate: () => void
++  onSignedOut: () => void
++}) {
++  const t = useT()
++  const [face, setFace] = useState<string | null>(null)
++  const uuid = account?.uuid
++
++  useEffect(() => {
++    setFace(null)
++    if (!uuid) return
++    let alive = true
++    const load = () =>
++      void loadSkinFaceDataUrl(uuid, 128, api.auth.fetchSkinTextureUrl).then((url) => {
++        if (alive) setFace(url)
++      })
++    load()
++    const off = subscribeSkinFaceRefresh(load)
++    return () => {
++      alive = false
++      off()
++    }
++  }, [uuid])
++
++  async function signOut() {
++    if (!uuid) return
++    try {
++      await api.auth.logout(uuid)
++      onSignedOut()
++    } catch {
++      /* stay signed in */
++    }
++  }
++
++  const action = launching
++    ? 'Launching…'
++    : running
++      ? 'Stop'
++      : instance?.isInstalled
++        ? 'Launch'
++        : 'Install'
++
++  return (
++    <>
++      <div className="nx-top">
++        <section className="nx-hero">
++          <h1>{instance ? instance.name : 'No instance yet'}</h1>
++          {instance ? (
++            <>
++              <span className="nx-tag">{instance.modLoader ?? t.home.vanilla}</span>
++              <p>Minecraft {instance.minecraftVersion}</p>
++              <div className="nx-row">
++                <button className="nx-launch" onClick={onLaunch} disabled={launching}>
++                  {action}
++                </button>
++                <button className="nx-ghost" onClick={onEdit}>
++                  Edit instance
++                </button>
++              </div>
++            </>
++          ) : (
++            <button className="nx-launch" onClick={onCreate}>
++              Create instance
++            </button>
++          )}
++        </section>
++        <aside className="nx-profile">
++          {face ? <img src={face} alt="" /> : <div className="nx-face" />}
++          <strong>{account?.username ?? t.sidebar.guest}</strong>
++          {account && (
++            <small>{account.type === 'offline' ? 'Offline profile' : account.type}</small>
++          )}
++          <Link to="/account" className="nx-launch">
++            {account ? 'Manage account' : 'Sign in'}
++          </Link>
++          <Link to="/skins" className="nx-ghost">
++            {t.skins.navLabel}
++          </Link>
++          {account && (
++            <button className="nx-link" onClick={() => void signOut()}>
++              {t.sidebar.signOut}
++            </button>
++          )}
++        </aside>
++      </div>
++      <div className="nx-news">
++        {news.slice(0, 4).map((entry) => (
++          <Link key={entry.version} to="/news" className="nx-card">
++            <span>Refract {entry.version}</span>
++            <strong>{entry.notes[0]}</strong>
++          </Link>
++        ))}
++      </div>
++    </>
++  )
++}
+diff --git a/apps/renderer/src/renderer/src/main.tsx b/apps/renderer/src/renderer/src/main.tsx
+index 48a1297..3b6096b 100644
+--- a/apps/renderer/src/renderer/src/main.tsx
++++ b/apps/renderer/src/renderer/src/main.tsx
+@@ -8,6 +8,7 @@ import { useLanguageStore } from './stores/language'
+ import { installRendererErrorLogging, logger } from './lib/logger'
+ import { api, themeAtStartup } from './lib/api'
+ import './styles/globals.css'
++import './styles/nexus.css'
+ 
+ installRendererErrorLogging()
+ useThemeStore.getState().initialize()
+diff --git a/apps/renderer/src/renderer/src/routes/index.tsx b/apps/renderer/src/renderer/src/routes/index.tsx
+index 768da38..65693e6 100644
+--- a/apps/renderer/src/renderer/src/routes/index.tsx
++++ b/apps/renderer/src/renderer/src/routes/index.tsx
+@@ -22,6 +22,7 @@ import { InstallProgress } from '@/components/minecraft/InstallProgress'
+ import { WorldShareDialog, type WorldShareStage } from '@/components/sharing/WorldShareDialog'
+ import { Button } from '@/components/ui/Button'
+ import { CornerCat } from '@/components/ui/CornerCat'
++import { NexusOverview } from '@/components/library/NexusOverview'
+ import {
+   useInstances,
+   useCreateInstance,
+@@ -227,24 +228,6 @@ function timeAgo(ts: number, t: T): string {
+   return new Date(ts).toLocaleDateString([], { month: 'short', day: 'numeric' })
+ }
+ 
+-function greeting(t: T) {
+-  const h = new Date().getHours()
+-  if (h < 5) return t.home.stillUp
+-  if (h < 12) return t.home.morning
+-  if (h < 18) return t.home.afternoon
+-  if (h < 22) return t.home.evening
+-  return t.home.welcomeBack
+-}
+-
+-function useClock() {
+-  const [t, setT] = useState(() => new Date())
+-  useEffect(() => {
+-    const id = setInterval(() => setT(new Date()), 1000)
+-    return () => clearInterval(id)
+-  }, [])
+-  return t
+-}
+-
+ function sameSet(a: Set<string>, b: Set<string>) {
+   if (a.size !== b.size) return false
+   for (const value of a) if (!b.has(value)) return false
+@@ -1324,13 +1307,6 @@ function Library() {
+   const updateInstance = useUpdateInstance()
+   const deleteInstance = useDeleteInstance()
+ 
+-  const clock = useClock()
+-  const timeStr = clock.toLocaleTimeString([], {
+-    hour: '2-digit',
+-    minute: '2-digit',
+-    second: '2-digit',
+-    hour12: false,
+-  })
+   const hasProfile = activeAccount != null
+   const canPlayMinecraft = activeAccount?.canPlayMinecraft ?? false
+ 
+@@ -1974,6 +1950,10 @@ function Library() {
+     return base
+   }
+ 
++  const featured = [...instances].sort((a, b) =>
++    (b.lastPlayed ?? b.createdAt).localeCompare(a.lastPlayed ?? a.createdAt)
++  )[0]
++
+   const allVersions = [...new Set(instances.map((i) => i.minecraftVersion).filter(Boolean))].sort(
+     (a, b) => b.localeCompare(a, undefined, { numeric: true })
+   )
+@@ -1994,27 +1974,17 @@ function Library() {
+ 
+   return (
+     <div className="library-dashboard">
+-      {/* Greeting + clock */}
+-      <div className="library-hero">
+-        <div>
+-          <div className="library-kicker">{greeting(t)}</div>
+-          <div className="library-title">
+-            <span>{t.home.readyFor}</span>
+-            <strong>{activeAccount?.username ?? t.sidebar.guest}</strong>
+-          </div>
+-          <div
+-            className="library-status"
+-            style={{ color: hasProfile && canPlayMinecraft ? 'var(--grass)' : 'var(--gold)' }}
+-          >
+-            {hasProfile && canPlayMinecraft
+-              ? t.home.playEnabled
+-              : hasProfile
+-                ? t.home.licenseRequired
+-                : t.home.signInToPlay}
+-          </div>
+-        </div>
+-        <div className="library-clock">{timeStr}</div>
+-      </div>
++      <NexusOverview
++        instance={featured}
++        account={activeAccount}
++        running={!!featured && runningIds.has(featured.id)}
++        launching={!!featured && launchingIds.has(featured.id)}
++        news={whatsNew}
++        onLaunch={() => featured && void handleLaunch(featured)}
++        onEdit={() => featured && setEditTarget(featured)}
++        onCreate={() => setCreateOpen(true)}
++        onSignedOut={() => window.location.reload()}
++      />
+ 
+       {/* Instance carousel */}
+       <div>
+diff --git a/apps/renderer/src/renderer/src/styles/nexus.css b/apps/renderer/src/renderer/src/styles/nexus.css
+new file mode 100644
+index 0000000..672da19
+--- /dev/null
++++ b/apps/renderer/src/renderer/src/styles/nexus.css
+@@ -0,0 +1,156 @@
++:root {
++  --bg: #111111;
++  --surface: #191919;
++  --surface-2: #202020;
++  --surface-3: #252525;
++  --surface-4: #2e2e2e;
++  --sb: #151515;
++  --sidebar-bg: #151515;
++  --chrome-top: #151515;
++  --border-r: #2b2b2b;
++  --border-2: #383838;
++  --line: #262626;
++  --ink: #ffffff;
++  --ink-2: #dddddd;
++  --ink-3: #929292;
++  --ink-4: #707070;
++  --accent: #8138e8;
++  --accent-hi: #984eff;
++  --accent-lo: #6927c4;
++  --radius: 10px;
++  --sidebar-width: 60px;
++}
++.nx-top {
++  display: grid;
++  grid-template-columns: minmax(0, 1fr) 220px;
++  gap: 16px;
++}
++.nx-hero,
++.nx-profile,
++.nx-news {
++  border: 1px solid var(--border-r);
++  border-radius: var(--radius-xl);
++  background: var(--surface);
++}
++.nx-hero {
++  min-height: 270px;
++  padding: 32px;
++  display: flex;
++  flex-direction: column;
++  justify-content: center;
++  align-items: flex-start;
++  gap: 10px;
++  /* Put your own art at public/nexus/hero.jpg */
++  background:
++    linear-gradient(90deg, rgba(10, 10, 10, 0.9), rgba(10, 10, 10, 0.25)),
++    url('/nexus/hero.jpg') center / cover,
++    #1d1729;
++}
++.nx-hero h1 {
++  margin: 0;
++  font-size: 32px;
++  color: #fff;
++}
++.nx-hero p {
++  margin: 0;
++  color: #ccc;
++}
++.nx-tag {
++  padding: 2px 14px;
++  border-radius: var(--radius-max);
++  background: var(--accent-tint);
++  color: #fff;
++  text-transform: capitalize;
++  font-size: 12px;
++}
++.nx-row {
++  display: flex;
++  gap: 8px;
++  margin-top: 8px;
++}
++.nx-launch,
++.nx-ghost,
++.nx-link {
++  border: 0;
++  border-radius: var(--radius-sm);
++  padding: 10px 18px;
++  font: inherit;
++  font-weight: 600;
++  cursor: pointer;
++  text-align: center;
++  text-decoration: none;
++  transition: background 0.15s;
++}
++.nx-launch {
++  background: var(--accent);
++  color: var(--accent-fg);
++}
++.nx-launch:hover {
++  background: var(--accent-hi);
++}
++.nx-ghost {
++  background: var(--surface-3);
++  color: var(--ink);
++}
++.nx-link {
++  background: none;
++  color: var(--ink-3);
++}
++.nx-profile {
++  display: flex;
++  flex-direction: column;
++  justify-content: center;
++  gap: 8px;
++  padding: 16px;
++  text-align: center;
++  color: var(--ink);
++}
++.nx-profile small {
++  color: var(--ink-3);
++  text-transform: capitalize;
++}
++.nx-profile img,
++.nx-face {
++  width: 88px;
++  height: 88px;
++  margin: 0 auto;
++  border-bottom: 4px solid var(--accent);
++  image-rendering: pixelated;
++  background: var(--surface-3);
++}
++.nx-news {
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
++  gap: 12px;
++  padding: 16px;
++}
++.nx-card {
++  display: flex;
++  flex-direction: column;
++  gap: 6px;
++  padding: 14px;
++  border-radius: var(--radius-lg);
++  background: var(--surface-2);
++  text-decoration: none;
++  color: var(--ink);
++  transition: transform 0.15s;
++}
++.nx-card:hover {
++  transform: translateY(-2px);
++}
++.nx-card span {
++  color: var(--accent-hi);
++  font-size: 12px;
++}
++.nx-card strong {
++  font-size: 13px;
++  display: -webkit-box;
++  -webkit-line-clamp: 2;
++  -webkit-box-orient: vertical;
++  overflow: hidden;
++}
++@media (max-width: 900px) {
++  .nx-top {
++    grid-template-columns: 1fr;
++  }
++}
+diff --git a/apps/tauri/src-tauri/tauri.nexus.conf.json b/apps/tauri/src-tauri/tauri.nexus.conf.json
+new file mode 100644
+index 0000000..1e411ed
+--- /dev/null
++++ b/apps/tauri/src-tauri/tauri.nexus.conf.json
+@@ -0,0 +1,7 @@
++{
++  "productName": "NEXUS",
++  "mainBinaryName": "nexus",
++  "identifier": "com.nexus.launcher",
++  "plugins": { "updater": { "endpoints": [] } },
++  "bundle": { "createUpdaterArtifacts": false }
++}
