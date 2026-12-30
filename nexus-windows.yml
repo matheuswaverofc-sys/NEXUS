@@ -1,0 +1,74 @@
+name: NEXUS Windows
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      REFRACT_UPDATER_ENABLED: 'false'
+      CARGO_PROFILE_RELEASE_STRIP: 'false'
+      CARGO_PROFILE_RELEASE_DEBUG: '1'
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+        with: { path: kit }
+      - uses: actions/checkout@v7
+        with: { repository: RefractMC/Refract_MC, ref: f38556a0bb3e552813fdac3b98381830cb17c218, path: src }
+      - run: git apply ../kit/nexus.patch
+        working-directory: src
+      - uses: pnpm/action-setup@v6
+        with: { version: 11, package_json_file: src/package.json }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build and test
+        working-directory: src
+        shell: bash
+        run: |
+          set -e
+          pnpm install --frozen-lockfile
+          pnpm lint
+          pnpm --filter @refract/renderer typecheck
+          pnpm --filter @refract/renderer test
+          pnpm --filter @refract/tauri-poc exec tauri build --config src-tauri/tauri.nexus.conf.json --bundles nsis
+      - name: Package
+        shell: pwsh
+        run: |
+          $rel = 'src/apps/tauri/src-tauri/target/release'
+          New-Item -ItemType Directory out, report, portable | Out-Null
+          Copy-Item "$rel/bundle/nsis/*.exe" out/NEXUS-Setup.exe
+          Copy-Item "$rel/nexus.exe", src/LICENSE portable
+          Get-ChildItem "$rel/*.dll" | Copy-Item -Destination portable
+          Compress-Archive portable/* out/NEXUS-Portable.zip
+          Get-ChildItem "$rel/*.pdb" | Copy-Item -Destination report
+          cd src
+          git add -A
+          git -c user.name=nexus -c user.email=nexus@localhost commit -qm NEXUS
+          git archive -o ../out/NEXUS-Source.zip HEAD
+      - name: Start both versions
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          function Test-App($name, $exe) {
+            $p = Start-Process $exe -PassThru
+            Start-Sleep 40
+            $p.Refresh()
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $img = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($img).CopyFromScreen(0, 0, 0, 0, $img.Size)
+            $img.Save("$pwd/report/$name.png")
+            if ($p.HasExited) { "$name FAILED, exit code $($p.ExitCode)" }
+            else { "$name running, window handle $($p.MainWindowHandle)"; Stop-Process -Id $p.Id -Force; Start-Sleep 5 }
+          }
+          $r = @(Test-App portable "$pwd/portable/nexus.exe")
+          Start-Process out/NEXUS-Setup.exe -ArgumentList '/S' -Wait
+          $r += Test-App installed "$env:LOCALAPPDATA\NEXUS\nexus.exe"
+          $r | Tee-Object report/result.txt
+          Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000,1001} -ErrorAction SilentlyContinue |
+            Where-Object Message -match 'nexus' | Format-List | Out-File report/crash-events.txt
+          if ($r -match 'FAILED') { exit 1 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: NEXUS-report, path: report }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: NEXUS-release, path: out }
