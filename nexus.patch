@@ -13,51 +13,60 @@ index 900b13c..206b6ac 100644
    // Remember the last expanded width so the collapse toggle restores the user's
 diff --git a/apps/renderer/src/renderer/src/components/library/NexusOverview.tsx b/apps/renderer/src/renderer/src/components/library/NexusOverview.tsx
 new file mode 100644
-index 0000000..b5d7150
+index 0000000..5bcb48a
 --- /dev/null
 +++ b/apps/renderer/src/renderer/src/components/library/NexusOverview.tsx
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,149 @@
 +import { useEffect, useState } from 'react'
 +import { Link } from '@tanstack/react-router'
 +import type { Instance } from '@refract/core'
-+import { useT } from '@/i18n'
++import { PixelScene } from '@/components/ui/PixelScene'
++import { SkinViewer3DLazy } from '@/components/ui/SkinViewer3DLazy'
 +import { api } from '@/lib/api'
-+import { loadSkinFaceDataUrl, subscribeSkinFaceRefresh } from '@/lib/skin-face'
++import { subscribeSkinFaceRefresh } from '@/lib/skin-face'
 +
 +type Account = Awaited<ReturnType<typeof api.auth.active>>
 +
 +export function NexusOverview({
-+  instance,
++  instances,
 +  account,
-+  running,
-+  launching,
-+  news,
++  busyIds,
++  runningIds,
 +  onLaunch,
-+  onEdit,
-+  onCreate,
++  onPlayLatest,
++  showAll,
++  onToggleAll,
 +  onSignedOut,
 +}: {
-+  instance?: Instance
++  instances: Instance[]
 +  account: Account
-+  running: boolean
-+  launching: boolean
-+  news: { version: string; notes: string[] }[]
-+  onLaunch: () => void
-+  onEdit: () => void
-+  onCreate: () => void
++  busyIds: Set<string>
++  runningIds: Set<string>
++  onLaunch: (instance: Instance) => void
++  onPlayLatest: (version: string) => Promise<void>
++  showAll: boolean
++  onToggleAll: () => void
 +  onSignedOut: () => void
 +}) {
-+  const t = useT()
-+  const [face, setFace] = useState<string | null>(null)
++  const [skin, setSkin] = useState<string | null>(null)
++  const [latest, setLatest] = useState<string | null>(null)
++  const [busy, setBusy] = useState(false)
 +  const uuid = account?.uuid
 +
 +  useEffect(() => {
-+    setFace(null)
++    api.mc
++      .versions()
++      .then((list) => setLatest(list.find((v) => v.type === 'release')?.id ?? null))
++      .catch(() => setLatest(null))
++  }, [])
++
++  useEffect(() => {
++    setSkin(null)
 +    if (!uuid) return
 +    let alive = true
 +    const load = () =>
-+      void loadSkinFaceDataUrl(uuid, 128, api.auth.fetchSkinTextureUrl).then((url) => {
-+        if (alive) setFace(url)
++      void api.auth.fetchSkinTextureUrl(uuid).then((url) => {
++        if (alive) setSkin(url)
 +      })
 +    load()
 +    const off = subscribeSkinFaceRefresh(load)
@@ -66,6 +75,18 @@ index 0000000..b5d7150
 +      off()
 +    }
 +  }, [uuid])
++
++  async function playLatest() {
++    if (!latest || busy) return
++    setBusy(true)
++    try {
++      await onPlayLatest(latest)
++    } finally {
++      setBusy(false)
++    }
++  }
++
++  const top = [...instances].sort((a, b) => b.totalTimePlayed - a.totalTimePlayed).slice(0, 4)
 +
 +  async function signOut() {
 +    if (!uuid) return
@@ -77,63 +98,69 @@ index 0000000..b5d7150
 +    }
 +  }
 +
-+  const action = launching
-+    ? 'Launching…'
-+    : running
-+      ? 'Stop'
-+      : instance?.isInstalled
-+        ? 'Launch'
-+        : 'Install'
-+
 +  return (
 +    <>
 +      <div className="nx-top">
 +        <section className="nx-hero">
-+          <h1>{instance ? instance.name : 'No instance yet'}</h1>
-+          {instance ? (
-+            <>
-+              <span className="nx-tag">{instance.modLoader ?? t.home.vanilla}</span>
-+              <p>Minecraft {instance.minecraftVersion}</p>
-+              <div className="nx-row">
-+                <button className="nx-launch" onClick={onLaunch} disabled={launching}>
-+                  {action}
-+                </button>
-+                <button className="nx-ghost" onClick={onEdit}>
-+                  Edit instance
-+                </button>
-+              </div>
-+            </>
-+          ) : (
-+            <button className="nx-launch" onClick={onCreate}>
-+              Create instance
-+            </button>
-+          )}
++          <PixelScene name="twilight" style={{ position: 'absolute', inset: 0 }} />
++          <div className="nx-shade" />
++          <h1>Minecraft {latest ?? '…'}</h1>
++          <span className="nx-tag">Versão mais recente</span>
++          <p>Sempre a última versão oficial do jogo.</p>
++          <button
++            className="nx-launch"
++            onClick={() => void playLatest()}
++            disabled={!latest || busy}
++          >
++            {busy ? 'Preparando…' : `Jogar ${latest ?? ''}`}
++          </button>
 +        </section>
 +        <aside className="nx-profile">
-+          {face ? <img src={face} alt="" /> : <div className="nx-face" />}
-+          <strong>{account?.username ?? t.sidebar.guest}</strong>
-+          {account && (
-+            <small>{account.type === 'offline' ? 'Offline profile' : account.type}</small>
++          {skin ? (
++            <SkinViewer3DLazy skinUrl={skin} width={150} height={180} walk={false} rotate={false} />
++          ) : (
++            <div className="nx-face" />
 +          )}
++          <strong>{account?.username ?? 'Visitante'}</strong>
++          {account?.type === 'offline' && <small>Perfil offline</small>}
 +          <Link to="/account" className="nx-launch">
-+            {account ? 'Manage account' : 'Sign in'}
++            {account ? 'Gerenciar conta' : 'Entrar'}
 +          </Link>
 +          <Link to="/skins" className="nx-ghost">
-+            {t.skins.navLabel}
++            Personagem
 +          </Link>
 +          {account && (
 +            <button className="nx-link" onClick={() => void signOut()}>
-+              {t.sidebar.signOut}
++              Sair
 +            </button>
 +          )}
 +        </aside>
 +      </div>
++      <div className="nx-head">
++        <strong>Mais jogadas</strong>
++        <button className="nx-link" onClick={onToggleAll}>
++          {showAll ? 'Ocultar instâncias' : 'Ver todas as instâncias'}
++        </button>
++      </div>
 +      <div className="nx-news">
-+        {news.slice(0, 4).map((entry) => (
-+          <Link key={entry.version} to="/news" className="nx-card">
-+            <span>Refract {entry.version}</span>
-+            <strong>{entry.notes[0]}</strong>
-+          </Link>
++        {top.length === 0 && <p>Suas instâncias aparecerão aqui.</p>}
++        {top.map((inst) => (
++          <button
++            key={inst.id}
++            className="nx-card"
++            disabled={busyIds.has(inst.id)}
++            onClick={() => onLaunch(inst)}
++          >
++            <span>
++              {inst.minecraftVersion} {inst.modLoader ?? 'vanilla'}
++            </span>
++            <strong>{inst.name}</strong>
++            <small>
++              {Math.floor(inst.totalTimePlayed / 3600)} h{' '}
++              {Math.floor((inst.totalTimePlayed % 3600) / 60)} min ·{' '}
++              {runningIds.has(inst.id) ? 'Parar' : inst.isInstalled ? 'Jogar' : 'Instalar'}
++            </small>
++          </button>
 +        ))}
 +      </div>
 +    </>
@@ -152,7 +179,7 @@ index 48a1297..3b6096b 100644
  installRendererErrorLogging()
  useThemeStore.getState().initialize()
 diff --git a/apps/renderer/src/renderer/src/routes/index.tsx b/apps/renderer/src/renderer/src/routes/index.tsx
-index 768da38..65693e6 100644
+index 768da38..26fe841 100644
 --- a/apps/renderer/src/renderer/src/routes/index.tsx
 +++ b/apps/renderer/src/renderer/src/routes/index.tsx
 @@ -22,6 +22,7 @@ import { InstallProgress } from '@/components/minecraft/InstallProgress'
@@ -188,7 +215,15 @@ index 768da38..65693e6 100644
  function sameSet(a: Set<string>, b: Set<string>) {
    if (a.size !== b.size) return false
    for (const value of a) if (!b.has(value)) return false
-@@ -1324,13 +1307,6 @@ function Library() {
+@@ -1229,6 +1212,7 @@ function MoveToGroupDialog({
+ 
+ function Library() {
+   const t = useT()
++  const [showAll, setShowAll] = useState(false)
+   const [createOpen, setCreateOpen] = useState(false)
+   const [editTarget, setEditTarget] = useState<Instance | null>(null)
+   const [launchToast, setLaunchToast] = useState<string | null>(null)
+@@ -1324,13 +1308,6 @@ function Library() {
    const updateInstance = useUpdateInstance()
    const deleteInstance = useDeleteInstance()
  
@@ -202,18 +237,7 @@ index 768da38..65693e6 100644
    const hasProfile = activeAccount != null
    const canPlayMinecraft = activeAccount?.canPlayMinecraft ?? false
  
-@@ -1974,6 +1950,10 @@ function Library() {
-     return base
-   }
- 
-+  const featured = [...instances].sort((a, b) =>
-+    (b.lastPlayed ?? b.createdAt).localeCompare(a.lastPlayed ?? a.createdAt)
-+  )[0]
-+
-   const allVersions = [...new Set(instances.map((i) => i.minecraftVersion).filter(Boolean))].sort(
-     (a, b) => b.localeCompare(a, undefined, { numeric: true })
-   )
-@@ -1994,27 +1974,17 @@ function Library() {
+@@ -1994,591 +1971,598 @@ function Library() {
  
    return (
      <div className="library-dashboard">
@@ -238,47 +262,1135 @@ index 768da38..65693e6 100644
 -        </div>
 -        <div className="library-clock">{timeStr}</div>
 -      </div>
+-
+-      {/* Instance carousel */}
+-      <div>
+-        {/* Search + group filter row */}
+-        {instances.length > 0 && (
+-          <div className="library-filter-row" style={{ marginBottom: 10 }}>
+-            <input
+-              className="launcher-input"
+-              type="text"
+-              value={searchQuery}
+-              onChange={(e) => {
+-                setSearchQuery(e.target.value)
+-                setCarouselPage(0)
+-              }}
+-              placeholder={t.home.searchInstances}
+-            />
+-            <select
+-              className="launcher-select"
+-              value={filterLoader}
+-              onChange={(e) => {
+-                setFilterLoader(e.target.value)
+-                setCarouselPage(0)
+-              }}
+-              style={{ color: filterLoader ? 'var(--ink)' : 'var(--ink-4)' }}
+-            >
+-              <option value="">{t.home.allLoaders}</option>
+-              <option value="vanilla">{t.home.vanilla}</option>
+-              <option value="fabric">Fabric</option>
+-              <option value="forge">Forge</option>
+-              <option value="neoforge">NeoForge</option>
+-              <option value="quilt">Quilt</option>
+-            </select>
+-            <select
+-              className="launcher-select"
+-              value={filterVersion}
+-              onChange={(e) => {
+-                setFilterVersion(e.target.value)
+-                setCarouselPage(0)
+-              }}
+-              style={{ color: filterVersion ? 'var(--ink)' : 'var(--ink-4)' }}
+-            >
+-              <option value="">{t.home.allVersions}</option>
+-              {allVersions.map((v) => (
+-                <option key={v} value={v}>
+-                  {v}
+-                </option>
+-              ))}
+-            </select>
+-          </div>
+-        )}
 +      <NexusOverview
-+        instance={featured}
++        instances={instances}
 +        account={activeAccount}
-+        running={!!featured && runningIds.has(featured.id)}
-+        launching={!!featured && launchingIds.has(featured.id)}
-+        news={whatsNew}
-+        onLaunch={() => featured && void handleLaunch(featured)}
-+        onEdit={() => featured && setEditTarget(featured)}
-+        onCreate={() => setCreateOpen(true)}
++        busyIds={launchingIds}
++        runningIds={runningIds}
++        onLaunch={(inst) => void handleLaunch(inst)}
++        onPlayLatest={async (version) => {
++          const inst =
++            instances.find((i) => i.minecraftVersion === version && !i.modLoader) ??
++            (await createInstance.mutateAsync({
++              name: `Minecraft ${version}`,
++              minecraftVersion: version,
++              memoryMb: appConfig?.defaultMemoryMb ?? 2048,
++            }))
++          await handleLaunch(inst)
++        }}
++        showAll={showAll}
++        onToggleAll={() => setShowAll((v) => !v)}
 +        onSignedOut={() => window.location.reload()}
 +      />
  
-       {/* Instance carousel */}
-       <div>
+-        {/* Header row */}
+-        <div className="library-control-bar" style={{ marginBottom: 12 }}>
+-          <div className="library-tabs">
+-            <span style={{ fontSize: 13, fontWeight: 750, color: 'var(--ink)', marginRight: 2 }}>
+-              {t.home.yourInstances}
+-            </span>
+-            {(['recent', 'pinned', 'all'] as const).map((tab) => (
+-              <button
+-                className="launcher-tab"
+-                data-active={carouselTab === tab}
+-                key={tab}
+-                onClick={() => {
+-                  setCarouselTab(tab)
++      <div style={{ display: showAll ? undefined : 'none' }}>
++        {/* Instance carousel */}
++        <div>
++          {/* Search + group filter row */}
++          {instances.length > 0 && (
++            <div className="library-filter-row" style={{ marginBottom: 10 }}>
++              <input
++                className="launcher-input"
++                type="text"
++                value={searchQuery}
++                onChange={(e) => {
++                  setSearchQuery(e.target.value)
+                   setCarouselPage(0)
+                 }}
+-              >
+-                {tab === 'recent' ? t.home.recent : tab === 'pinned' ? t.home.pinned : t.home.all}
+-              </button>
+-            ))}
+-            {instances.length > 0 && (
+-              <button
+-                onClick={() => {
+-                  if (selectionMode) {
+-                    setSelectedIds(new Set())
+-                    setSelectionMode(false)
+-                  } else setSelectionMode(true)
++                placeholder={t.home.searchInstances}
++              />
++              <select
++                className="launcher-select"
++                value={filterLoader}
++                onChange={(e) => {
++                  setFilterLoader(e.target.value)
++                  setCarouselPage(0)
+                 }}
+-                style={{
+-                  marginLeft: 8,
+-                  fontSize: 11,
+-                  fontWeight: 500,
+-                  color: selectionMode ? 'var(--accent)' : 'var(--ink-4)',
+-                  background: selectionMode ? 'var(--accent-tint)' : 'transparent',
+-                  border: `1px solid ${selectionMode ? 'var(--accent)' : 'var(--border-r)'}`,
+-                  borderRadius: 'calc(var(--radius) * 0.375)',
+-                  padding: '2px 8px',
+-                  cursor: 'pointer',
+-                  display: 'flex',
+-                  alignItems: 'center',
+-                  gap: 4,
++                style={{ color: filterLoader ? 'var(--ink)' : 'var(--ink-4)' }}
++              >
++                <option value="">{t.home.allLoaders}</option>
++                <option value="vanilla">{t.home.vanilla}</option>
++                <option value="fabric">Fabric</option>
++                <option value="forge">Forge</option>
++                <option value="neoforge">NeoForge</option>
++                <option value="quilt">Quilt</option>
++              </select>
++              <select
++                className="launcher-select"
++                value={filterVersion}
++                onChange={(e) => {
++                  setFilterVersion(e.target.value)
++                  setCarouselPage(0)
+                 }}
++                style={{ color: filterVersion ? 'var(--ink)' : 'var(--ink-4)' }}
+               >
+-                {selectionMode ? (
+-                  t.home.cancel
+-                ) : (
++                <option value="">{t.home.allVersions}</option>
++                {allVersions.map((v) => (
++                  <option key={v} value={v}>
++                    {v}
++                  </option>
++                ))}
++              </select>
++            </div>
++          )}
++
++          {/* Header row */}
++          <div className="library-control-bar" style={{ marginBottom: 12 }}>
++            <div className="library-tabs">
++              <span style={{ fontSize: 13, fontWeight: 750, color: 'var(--ink)', marginRight: 2 }}>
++                {t.home.yourInstances}
++              </span>
++              {(['recent', 'pinned', 'all'] as const).map((tab) => (
++                <button
++                  className="launcher-tab"
++                  data-active={carouselTab === tab}
++                  key={tab}
++                  onClick={() => {
++                    setCarouselTab(tab)
++                    setCarouselPage(0)
++                  }}
++                >
++                  {tab === 'recent' ? t.home.recent : tab === 'pinned' ? t.home.pinned : t.home.all}
++                </button>
++              ))}
++              {instances.length > 0 && (
++                <button
++                  onClick={() => {
++                    if (selectionMode) {
++                      setSelectedIds(new Set())
++                      setSelectionMode(false)
++                    } else setSelectionMode(true)
++                  }}
++                  style={{
++                    marginLeft: 8,
++                    fontSize: 11,
++                    fontWeight: 500,
++                    color: selectionMode ? 'var(--accent)' : 'var(--ink-4)',
++                    background: selectionMode ? 'var(--accent-tint)' : 'transparent',
++                    border: `1px solid ${selectionMode ? 'var(--accent)' : 'var(--border-r)'}`,
++                    borderRadius: 'calc(var(--radius) * 0.375)',
++                    padding: '2px 8px',
++                    cursor: 'pointer',
++                    display: 'flex',
++                    alignItems: 'center',
++                    gap: 4,
++                  }}
++                >
++                  {selectionMode ? (
++                    t.home.cancel
++                  ) : (
++                    <>
++                      <svg width="11" height="11" viewBox="0 0 12 12" fill="none">
++                        <rect
++                          x="1"
++                          y="1"
++                          width="10"
++                          height="10"
++                          rx="2"
++                          stroke="currentColor"
++                          strokeWidth="1.5"
++                        />
++                      </svg>
++                      {t.home.selectBtn}
++                    </>
++                  )}
++                </button>
++              )}
++            </div>
++
++            {instances.length > 0 && (
++              <div className="library-action-row">
++                {!isGroupedView && (
+                   <>
+-                    <svg width="11" height="11" viewBox="0 0 12 12" fill="none">
+-                      <rect
+-                        x="1"
+-                        y="1"
+-                        width="10"
+-                        height="10"
+-                        rx="2"
+-                        stroke="currentColor"
+-                        strokeWidth="1.5"
+-                      />
+-                    </svg>
+-                    {t.home.selectBtn}
++                    <NavBtn
++                      disabled={carouselPage === 0}
++                      onClick={() => setCarouselPage((p) => Math.max(0, p - 1))}
++                    >
++                      <ChevLeftIcon />
++                    </NavBtn>
++                    <NavBtn
++                      disabled={carouselPage >= totalPages - 1}
++                      onClick={() => setCarouselPage((p) => Math.min(totalPages - 1, p + 1))}
++                    >
++                      <ChevRightIcon />
++                    </NavBtn>
+                   </>
+                 )}
+-              </button>
++                <Button
++                  variant="secondary"
++                  onClick={() => setNewGroupOpen(true)}
++                  title={t.home.newGroupTitle}
++                >
++                  {t.home.newGroup}
++                </Button>
++                <Button
++                  variant="secondary"
++                  onClick={() => setSyncOpen(true)}
++                  title={t.home.syncTip}
++                >
++                  ⇄ {t.home.syncBtn}
++                </Button>
++                <Button
++                  variant="primary"
++                  onClick={() => setCreateOpen(true)}
++                  style={{ marginLeft: isGroupedView ? 0 : 4 }}
++                >
++                  {t.home.newBtn}
++                </Button>
++              </div>
+             )}
+           </div>
+ 
+-          {instances.length > 0 && (
+-            <div className="library-action-row">
+-              {!isGroupedView && (
+-                <>
+-                  <NavBtn
+-                    disabled={carouselPage === 0}
+-                    onClick={() => setCarouselPage((p) => Math.max(0, p - 1))}
+-                  >
+-                    <ChevLeftIcon />
+-                  </NavBtn>
+-                  <NavBtn
+-                    disabled={carouselPage >= totalPages - 1}
+-                    onClick={() => setCarouselPage((p) => Math.min(totalPages - 1, p + 1))}
+-                  >
+-                    <ChevRightIcon />
+-                  </NavBtn>
+-                </>
+-              )}
++          {/* Bulk action bar */}
++          {selectionMode && selectedIds.size > 0 && (
++            <div
++              style={{
++                display: 'flex',
++                alignItems: 'center',
++                gap: 8,
++                marginBottom: 10,
++                padding: '8px 12px',
++                background: 'var(--surface)',
++                border: '1px solid var(--border-r)',
++                borderRadius: 'var(--radius)',
++                fontSize: 12,
++              }}
++            >
++              <span style={{ color: 'var(--ink)', fontWeight: 600, marginRight: 4 }}>
++                {t.home.selectedCount(selectedIds.size)}
++              </span>
+               <Button
+                 variant="secondary"
+-                onClick={() => setNewGroupOpen(true)}
+-                title={t.home.newGroupTitle}
++                size="sm"
++                onClick={() => {
++                  const visible = isGroupedView ? applyFilters(instances) : tabInstances
++                  setSelectedIds(new Set(visible.map((i) => i.id)))
++                }}
+               >
+-                {t.home.newGroup}
++                {t.home.selectAll}
+               </Button>
+-              <Button variant="secondary" onClick={() => setSyncOpen(true)} title={t.home.syncTip}>
+-                ⇄ {t.home.syncBtn}
++              <Button variant="secondary" size="sm" onClick={() => setMoveGroupOpen(true)}>
++                {t.home.moveToGroup} ▾
++              </Button>
++              <Button variant="danger" size="sm" onClick={() => setBulkDeleteOpen(true)}>
++                {t.home.delete}
+               </Button>
+               <Button
+-                variant="primary"
+-                onClick={() => setCreateOpen(true)}
+-                style={{ marginLeft: isGroupedView ? 0 : 4 }}
++                variant="ghost"
++                size="sm"
++                onClick={() => setSelectedIds(new Set())}
++                style={{ marginLeft: 'auto', color: 'var(--ink-4)' }}
+               >
+-                {t.home.newBtn}
++                ✕ {t.home.clearSelection}
+               </Button>
+             </div>
+           )}
+-        </div>
+ 
+-        {/* Bulk action bar */}
+-        {selectionMode && selectedIds.size > 0 && (
+-          <div
+-            style={{
+-              display: 'flex',
+-              alignItems: 'center',
+-              gap: 8,
+-              marginBottom: 10,
+-              padding: '8px 12px',
+-              background: 'var(--surface)',
+-              border: '1px solid var(--border-r)',
+-              borderRadius: 'var(--radius)',
+-              fontSize: 12,
+-            }}
+-          >
+-            <span style={{ color: 'var(--ink)', fontWeight: 600, marginRight: 4 }}>
+-              {t.home.selectedCount(selectedIds.size)}
+-            </span>
+-            <Button
+-              variant="secondary"
+-              size="sm"
+-              onClick={() => {
+-                const visible = isGroupedView ? applyFilters(instances) : tabInstances
+-                setSelectedIds(new Set(visible.map((i) => i.id)))
++          {/* Cards */}
++          {isLoading ? (
++            <div
++              style={{
++                height: 200,
++                display: 'flex',
++                alignItems: 'center',
++                justifyContent: 'center',
++                color: 'var(--ink-4)',
++                fontSize: 13,
+               }}
+             >
+-              {t.home.selectAll}
+-            </Button>
+-            <Button variant="secondary" size="sm" onClick={() => setMoveGroupOpen(true)}>
+-              {t.home.moveToGroup} ▾
+-            </Button>
+-            <Button variant="danger" size="sm" onClick={() => setBulkDeleteOpen(true)}>
+-              {t.home.delete}
+-            </Button>
+-            <Button
+-              variant="ghost"
+-              size="sm"
+-              onClick={() => setSelectedIds(new Set())}
+-              style={{ marginLeft: 'auto', color: 'var(--ink-4)' }}
+-            >
+-              ✕ {t.home.clearSelection}
+-            </Button>
+-          </div>
+-        )}
++              {t.home.loading}
++            </div>
++          ) : instances.length === 0 ? (
++            <EmptyLibrary onOpen={() => setCreateOpen(true)} />
++          ) : isGroupedView ? (
++            (() => {
++              const filtered = applyFilters(instances)
++              const sections: Array<{ key: string; title: string; items: Instance[] }> = groups.map(
++                (g) => ({ key: g, title: g, items: filtered.filter((i) => i.groupId === g) })
++              )
++              const ungrouped = filtered.filter((i) => !i.groupId)
++              if (ungrouped.length > 0)
++                sections.push({ key: '__ungrouped__', title: '', items: ungrouped })
+ 
+-        {/* Cards */}
+-        {isLoading ? (
+-          <div
+-            style={{
+-              height: 200,
+-              display: 'flex',
+-              alignItems: 'center',
+-              justifyContent: 'center',
+-              color: 'var(--ink-4)',
+-              fontSize: 13,
+-            }}
+-          >
+-            {t.home.loading}
+-          </div>
+-        ) : instances.length === 0 ? (
+-          <EmptyLibrary onOpen={() => setCreateOpen(true)} />
+-        ) : isGroupedView ? (
+-          (() => {
+-            const filtered = applyFilters(instances)
+-            const sections: Array<{ key: string; title: string; items: Instance[] }> = groups.map(
+-              (g) => ({ key: g, title: g, items: filtered.filter((i) => i.groupId === g) })
+-            )
+-            const ungrouped = filtered.filter((i) => !i.groupId)
+-            if (ungrouped.length > 0)
+-              sections.push({ key: '__ungrouped__', title: '', items: ungrouped })
++              if (sections.length === 0)
++                return (
++                  <div
++                    style={{
++                      height: 120,
++                      display: 'flex',
++                      alignItems: 'center',
++                      justifyContent: 'center',
++                      color: 'var(--ink-4)',
++                      fontSize: 13,
++                    }}
++                  >
++                    {t.home.nothingHere}
++                  </div>
++                )
+ 
+-            if (sections.length === 0)
+               return (
+-                <div
+-                  style={{
+-                    height: 120,
+-                    display: 'flex',
+-                    alignItems: 'center',
+-                    justifyContent: 'center',
+-                    color: 'var(--ink-4)',
+-                    fontSize: 13,
+-                  }}
+-                >
+-                  {t.home.nothingHere}
+-                </div>
+-              )
+-
+-            return (
+-              <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+-                {sections.map((section) => {
+-                  const isCollapsed = collapsedGroups.has(section.key)
+-                  const isGroup = section.key !== '__ungrouped__'
+-                  const isDragTarget =
+-                    dragOverGroup === section.key &&
+-                    (dragInstanceId !== null ||
+-                      (dragGroupKey !== null && dragGroupKey !== section.key && isGroup))
+-                  return (
+-                    <div
+-                      key={section.key}
+-                      onDragOver={(e) => {
+-                        e.preventDefault()
+-                        setDragOverGroup(section.key)
+-                      }}
+-                      onDragLeave={(e) => {
+-                        if (!e.currentTarget.contains(e.relatedTarget as Node))
+-                          setDragOverGroup(null)
+-                      }}
+-                      onDrop={(e) => {
+-                        e.preventDefault()
+-                        setDragOverGroup(null)
+-                        // Reordering a whole group takes priority over moving an instance.
+-                        if (dragGroupKey) {
+-                          const dk = dragGroupKey
+-                          setDragGroupKey(null)
+-                          if (isGroup) reorderGroup(dk, section.key)
+-                          return
+-                        }
+-                        const id = dragInstanceId
+-                        setDragInstanceId(null)
+-                        if (!id) return
+-                        const newGroupId = isGroup ? section.key : undefined
+-                        updateInstance.mutate({ id, patch: { groupId: newGroupId } })
+-                      }}
+-                      style={{
+-                        outline: isDragTarget ? '2px dashed var(--accent)' : undefined,
+-                        borderRadius: 'var(--radius-xs)',
+-                        padding: isDragTarget ? 4 : 0,
+-                      }}
+-                    >
++                <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
++                  {sections.map((section) => {
++                    const isCollapsed = collapsedGroups.has(section.key)
++                    const isGroup = section.key !== '__ungrouped__'
++                    const isDragTarget =
++                      dragOverGroup === section.key &&
++                      (dragInstanceId !== null ||
++                        (dragGroupKey !== null && dragGroupKey !== section.key && isGroup))
++                    return (
+                       <div
++                        key={section.key}
++                        onDragOver={(e) => {
++                          e.preventDefault()
++                          setDragOverGroup(section.key)
++                        }}
++                        onDragLeave={(e) => {
++                          if (!e.currentTarget.contains(e.relatedTarget as Node))
++                            setDragOverGroup(null)
++                        }}
++                        onDrop={(e) => {
++                          e.preventDefault()
++                          setDragOverGroup(null)
++                          // Reordering a whole group takes priority over moving an instance.
++                          if (dragGroupKey) {
++                            const dk = dragGroupKey
++                            setDragGroupKey(null)
++                            if (isGroup) reorderGroup(dk, section.key)
++                            return
++                          }
++                          const id = dragInstanceId
++                          setDragInstanceId(null)
++                          if (!id) return
++                          const newGroupId = isGroup ? section.key : undefined
++                          updateInstance.mutate({ id, patch: { groupId: newGroupId } })
++                        }}
+                         style={{
+-                          display: 'flex',
+-                          alignItems: 'center',
+-                          borderBottom: '1px solid var(--line)',
+-                          marginBottom: isCollapsed ? 0 : 10,
++                          outline: isDragTarget ? '2px dashed var(--accent)' : undefined,
++                          borderRadius: 'var(--radius-xs)',
++                          padding: isDragTarget ? 4 : 0,
+                         }}
+                       >
+-                        {isGroup && (
+-                          <span
+-                            draggable
+-                            onDragStart={() => setDragGroupKey(section.key)}
+-                            onDragEnd={() => {
+-                              setDragGroupKey(null)
+-                              setDragOverGroup(null)
+-                            }}
+-                            title={t.home.groupReorder}
+-                            style={{
+-                              cursor: 'grab',
+-                              color: 'var(--ink-4)',
+-                              fontSize: 13,
+-                              padding: '0 6px 0 0',
+-                              lineHeight: 1,
+-                              userSelect: 'none',
+-                            }}
+-                          >
+-                            ⠿
+-                          </span>
+-                        )}
+-                        <button
+-                          onClick={() =>
+-                            setCollapsedGroups((prev) => {
+-                              const next = new Set(prev)
+-                              if (next.has(section.key)) next.delete(section.key)
+-                              else next.add(section.key)
+-                              return next
+-                            })
+-                          }
++                        <div
+                           style={{
+                             display: 'flex',
+                             alignItems: 'center',
+-                            gap: 8,
+-                            padding: '5px 0',
+-                            background: 'none',
+-                            border: 'none',
+-                            cursor: 'pointer',
+-                            flex: 1,
+-                            textAlign: 'left',
++                            borderBottom: '1px solid var(--line)',
++                            marginBottom: isCollapsed ? 0 : 10,
+                           }}
+                         >
+-                          <span style={{ fontSize: 9, color: 'var(--ink-4)' }}>
+-                            {isCollapsed ? '▶' : '▼'}
+-                          </span>
+-                          <span
++                          {isGroup && (
++                            <span
++                              draggable
++                              onDragStart={() => setDragGroupKey(section.key)}
++                              onDragEnd={() => {
++                                setDragGroupKey(null)
++                                setDragOverGroup(null)
++                              }}
++                              title={t.home.groupReorder}
++                              style={{
++                                cursor: 'grab',
++                                color: 'var(--ink-4)',
++                                fontSize: 13,
++                                padding: '0 6px 0 0',
++                                lineHeight: 1,
++                                userSelect: 'none',
++                              }}
++                            >
++                              ⠿
++                            </span>
++                          )}
++                          <button
++                            onClick={() =>
++                              setCollapsedGroups((prev) => {
++                                const next = new Set(prev)
++                                if (next.has(section.key)) next.delete(section.key)
++                                else next.add(section.key)
++                                return next
++                              })
++                            }
+                             style={{
+-                              fontSize: 11,
+-                              fontWeight: 700,
+-                              color: 'var(--ink-3)',
+-                              letterSpacing: '.1em',
+-                              textTransform: 'uppercase',
++                              display: 'flex',
++                              alignItems: 'center',
++                              gap: 8,
++                              padding: '5px 0',
++                              background: 'none',
++                              border: 'none',
++                              cursor: 'pointer',
++                              flex: 1,
++                              textAlign: 'left',
+                             }}
+                           >
+-                            {section.title || t.home.ungrouped}
+-                          </span>
+-                          <span
++                            <span style={{ fontSize: 9, color: 'var(--ink-4)' }}>
++                              {isCollapsed ? '▶' : '▼'}
++                            </span>
++                            <span
++                              style={{
++                                fontSize: 11,
++                                fontWeight: 700,
++                                color: 'var(--ink-3)',
++                                letterSpacing: '.1em',
++                                textTransform: 'uppercase',
++                              }}
++                            >
++                              {section.title || t.home.ungrouped}
++                            </span>
++                            <span
++                              style={{
++                                fontSize: 10,
++                                color: 'var(--ink-4)',
++                                background: 'var(--surface-2)',
++                                border: '1px solid var(--border-r)',
++                                borderRadius: 'var(--radius)',
++                                padding: '0 6px',
++                                lineHeight: 1.7,
++                              }}
++                            >
++                              {section.items.length}
++                            </span>
++                          </button>
++                          {customGroups.includes(section.key) && (
++                            <Button
++                              variant="ghost"
++                              size="icon"
++                              title={t.home.groupDelete}
++                              onClick={() => deleteGroup(section.key)}
++                              style={{ width: 24, height: 24, color: 'var(--ink-4)' }}
++                            >
++                              ✕
++                            </Button>
++                          )}
++                        </div>
++                        {!isCollapsed && section.items.length === 0 && (
++                          <div
+                             style={{
+-                              fontSize: 10,
++                              padding: '18px 0',
++                              textAlign: 'center',
++                              fontSize: 12,
+                               color: 'var(--ink-4)',
+-                              background: 'var(--surface-2)',
+-                              border: '1px solid var(--border-r)',
+-                              borderRadius: 'var(--radius)',
+-                              padding: '0 6px',
+-                              lineHeight: 1.7,
++                              border: '1px dashed var(--border-2)',
++                              borderRadius: 'var(--radius-md)',
+                             }}
+                           >
+-                            {section.items.length}
+-                          </span>
+-                        </button>
+-                        {customGroups.includes(section.key) && (
+-                          <Button
+-                            variant="ghost"
+-                            size="icon"
+-                            title={t.home.groupDelete}
+-                            onClick={() => deleteGroup(section.key)}
+-                            style={{ width: 24, height: 24, color: 'var(--ink-4)' }}
+-                          >
+-                            ✕
+-                          </Button>
++                            {t.home.groupDropHint}
++                          </div>
+                         )}
+-                      </div>
+-                      {!isCollapsed && section.items.length === 0 && (
+-                        <div
+-                          style={{
+-                            padding: '18px 0',
+-                            textAlign: 'center',
+-                            fontSize: 12,
+-                            color: 'var(--ink-4)',
+-                            border: '1px dashed var(--border-2)',
+-                            borderRadius: 'var(--radius-md)',
+-                          }}
+-                        >
+-                          {t.home.groupDropHint}
+-                        </div>
+-                      )}
+-                      {!isCollapsed && section.items.length > 0 && (
+-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14 }}>
+-                          {section.items.map((inst) => {
+-                            const needed = requiredJava(inst.minecraftVersion)
+-                            const javaOk = javas.some((j) => j.version >= needed)
+-                            return (
+-                              <div
+-                                key={inst.id}
+-                                draggable
+-                                onDragStart={() => setDragInstanceId(inst.id)}
+-                                onDragEnd={() => {
+-                                  setDragInstanceId(null)
+-                                  setDragOverGroup(null)
+-                                }}
+-                                style={{
+-                                  cursor: 'grab',
+-                                  opacity: dragInstanceId === inst.id ? 0.5 : 1,
+-                                }}
+-                              >
+-                                <InstanceCard
+-                                  instance={inst}
+-                                  onLaunch={() => handleLaunch(inst)}
+-                                  onEdit={() => setEditTarget(inst)}
+-                                  onConsole={() => setConsoleOpen(inst.id)}
+-                                  onMods={() => setModsTarget(inst)}
+-                                  onOpenFolder={() => api.instance.openFolder(inst.id)}
+-                                  onServers={() => setServersTarget(inst)}
+-                                  onDropJar={async (path) => {
+-                                    try {
+-                                      await api.mods.installLocal(inst.id, path)
+-                                      setJarToast(t.home.modInstalledTo(inst.name))
+-                                    } catch (e) {
+-                                      setJarToast(
+-                                        t.home.installFailedWith(
+-                                          e instanceof Error ? e.message : String(e)
++                        {!isCollapsed && section.items.length > 0 && (
++                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14 }}>
++                            {section.items.map((inst) => {
++                              const needed = requiredJava(inst.minecraftVersion)
++                              const javaOk = javas.some((j) => j.version >= needed)
++                              return (
++                                <div
++                                  key={inst.id}
++                                  draggable
++                                  onDragStart={() => setDragInstanceId(inst.id)}
++                                  onDragEnd={() => {
++                                    setDragInstanceId(null)
++                                    setDragOverGroup(null)
++                                  }}
++                                  style={{
++                                    cursor: 'grab',
++                                    opacity: dragInstanceId === inst.id ? 0.5 : 1,
++                                  }}
++                                >
++                                  <InstanceCard
++                                    instance={inst}
++                                    onLaunch={() => handleLaunch(inst)}
++                                    onEdit={() => setEditTarget(inst)}
++                                    onConsole={() => setConsoleOpen(inst.id)}
++                                    onMods={() => setModsTarget(inst)}
++                                    onOpenFolder={() => api.instance.openFolder(inst.id)}
++                                    onServers={() => setServersTarget(inst)}
++                                    onDropJar={async (path) => {
++                                      try {
++                                        await api.mods.installLocal(inst.id, path)
++                                        setJarToast(t.home.modInstalledTo(inst.name))
++                                      } catch (e) {
++                                        setJarToast(
++                                          t.home.installFailedWith(
++                                            e instanceof Error ? e.message : String(e)
++                                          )
+                                         )
+-                                      )
++                                      }
++                                      setTimeout(() => setJarToast(null), 3500)
++                                    }}
++                                    blockReason={
++                                      !hasProfile
++                                        ? 'no-profile'
++                                        : !canPlayMinecraft
++                                          ? 'no-license'
++                                          : null
+                                     }
+-                                    setTimeout(() => setJarToast(null), 3500)
+-                                  }}
+-                                  blockReason={
+-                                    !hasProfile
+-                                      ? 'no-profile'
+-                                      : !canPlayMinecraft
+-                                        ? 'no-license'
+-                                        : null
+-                                  }
+-                                  isRunning={runningIds.has(inst.id)}
+-                                  isLaunching={launchingIds.has(inst.id)}
+-                                  hasLogs={(consoleLogs.get(inst.id)?.length ?? 0) > 0}
+-                                  updateCount={updateCounts.get(inst.id) ?? 0}
+-                                  javaOk={javaOk}
+-                                  updateAvailable={modpackUpdates.has(inst.id)}
+-                                  onUpdate={() => handleUpdateModpack(inst)}
+-                                  selectionMode={selectionMode}
+-                                  selected={selectedIds.has(inst.id)}
+-                                  onSelect={() =>
+-                                    setSelectedIds((prev) => {
+-                                      const next = new Set(prev)
+-                                      if (next.has(inst.id)) next.delete(inst.id)
+-                                      else next.add(inst.id)
+-                                      return next
+-                                    })
+-                                  }
+-                                />
+-                              </div>
+-                            )
+-                          })}
+-                        </div>
+-                      )}
+-                    </div>
+-                  )
+-                })}
+-              </div>
+-            )
+-          })()
+-        ) : tabInstances.length === 0 ? (
+-          <div
+-            style={{
+-              height: 200,
+-              display: 'flex',
+-              flexDirection: 'column',
+-              alignItems: 'center',
+-              justifyContent: 'center',
+-              gap: 8,
+-              background: 'var(--surface)',
+-              border: '1px solid var(--border-r)',
+-              borderRadius: 'var(--radius)',
+-            }}
+-          >
++                                    isRunning={runningIds.has(inst.id)}
++                                    isLaunching={launchingIds.has(inst.id)}
++                                    hasLogs={(consoleLogs.get(inst.id)?.length ?? 0) > 0}
++                                    updateCount={updateCounts.get(inst.id) ?? 0}
++                                    javaOk={javaOk}
++                                    updateAvailable={modpackUpdates.has(inst.id)}
++                                    onUpdate={() => handleUpdateModpack(inst)}
++                                    selectionMode={selectionMode}
++                                    selected={selectedIds.has(inst.id)}
++                                    onSelect={() =>
++                                      setSelectedIds((prev) => {
++                                        const next = new Set(prev)
++                                        if (next.has(inst.id)) next.delete(inst.id)
++                                        else next.add(inst.id)
++                                        return next
++                                      })
++                                    }
++                                  />
++                                </div>
++                              )
++                            })}
++                          </div>
++                        )}
++                      </div>
++                    )
++                  })}
++                </div>
++              )
++            })()
++          ) : tabInstances.length === 0 ? (
+             <div
+               style={{
+-                fontSize: 14,
+-                fontWeight: 600,
+-                color: 'var(--ink-4)',
+-                letterSpacing: '.01em',
++                height: 200,
++                display: 'flex',
++                flexDirection: 'column',
++                alignItems: 'center',
++                justifyContent: 'center',
++                gap: 8,
++                background: 'var(--surface)',
++                border: '1px solid var(--border-r)',
++                borderRadius: 'var(--radius)',
+               }}
+             >
+-              {carouselTab === 'pinned' ? t.home.noPinned : t.home.nothingHere}
++              <div
++                style={{
++                  fontSize: 14,
++                  fontWeight: 600,
++                  color: 'var(--ink-4)',
++                  letterSpacing: '.01em',
++                }}
++              >
++                {carouselTab === 'pinned' ? t.home.noPinned : t.home.nothingHere}
++              </div>
++              {carouselTab === 'pinned' && (
++                <div style={{ fontSize: 12, color: 'var(--ink-4)' }}>{t.home.pinHint}</div>
++              )}
+             </div>
+-            {carouselTab === 'pinned' && (
+-              <div style={{ fontSize: 12, color: 'var(--ink-4)' }}>{t.home.pinHint}</div>
+-            )}
+-          </div>
+-        ) : (
+-          <div className="instance-grid">
+-            {visibleInstances.map((inst) => {
+-              const needed = requiredJava(inst.minecraftVersion)
+-              const javaOk = javas.some((j) => j.version >= needed)
+-              return (
+-                <InstanceCard
+-                  key={inst.id}
+-                  instance={inst}
+-                  onLaunch={() => handleLaunch(inst)}
+-                  onEdit={() => setEditTarget(inst)}
+-                  onConsole={() => setConsoleOpen(inst.id)}
+-                  onMods={() => setModsTarget(inst)}
+-                  onOpenFolder={() => api.instance.openFolder(inst.id)}
+-                  onServers={() => setServersTarget(inst)}
+-                  onDropJar={async (path) => {
+-                    try {
+-                      await api.mods.installLocal(inst.id, path)
+-                      setJarToast(t.home.modInstalledTo(inst.name))
+-                    } catch (e) {
+-                      setJarToast(
+-                        t.home.installFailedWith(e instanceof Error ? e.message : String(e))
+-                      )
++          ) : (
++            <div className="instance-grid">
++              {visibleInstances.map((inst) => {
++                const needed = requiredJava(inst.minecraftVersion)
++                const javaOk = javas.some((j) => j.version >= needed)
++                return (
++                  <InstanceCard
++                    key={inst.id}
++                    instance={inst}
++                    onLaunch={() => handleLaunch(inst)}
++                    onEdit={() => setEditTarget(inst)}
++                    onConsole={() => setConsoleOpen(inst.id)}
++                    onMods={() => setModsTarget(inst)}
++                    onOpenFolder={() => api.instance.openFolder(inst.id)}
++                    onServers={() => setServersTarget(inst)}
++                    onDropJar={async (path) => {
++                      try {
++                        await api.mods.installLocal(inst.id, path)
++                        setJarToast(t.home.modInstalledTo(inst.name))
++                      } catch (e) {
++                        setJarToast(
++                          t.home.installFailedWith(e instanceof Error ? e.message : String(e))
++                        )
++                      }
++                      setTimeout(() => setJarToast(null), 3500)
++                    }}
++                    blockReason={
++                      !hasProfile ? 'no-profile' : !canPlayMinecraft ? 'no-license' : null
+                     }
+-                    setTimeout(() => setJarToast(null), 3500)
+-                  }}
+-                  blockReason={!hasProfile ? 'no-profile' : !canPlayMinecraft ? 'no-license' : null}
+-                  isRunning={runningIds.has(inst.id)}
+-                  isLaunching={launchingIds.has(inst.id)}
+-                  hasLogs={(consoleLogs.get(inst.id)?.length ?? 0) > 0}
+-                  updateCount={updateCounts.get(inst.id) ?? 0}
+-                  javaOk={javaOk}
+-                  updateAvailable={modpackUpdates.has(inst.id)}
+-                  onUpdate={() => handleUpdateModpack(inst)}
+-                  selectionMode={selectionMode}
+-                  selected={selectedIds.has(inst.id)}
+-                  onSelect={() =>
+-                    setSelectedIds((prev) => {
+-                      const next = new Set(prev)
+-                      if (next.has(inst.id)) next.delete(inst.id)
+-                      else next.add(inst.id)
+-                      return next
+-                    })
+-                  }
+-                />
+-              )
+-            })}
++                    isRunning={runningIds.has(inst.id)}
++                    isLaunching={launchingIds.has(inst.id)}
++                    hasLogs={(consoleLogs.get(inst.id)?.length ?? 0) > 0}
++                    updateCount={updateCounts.get(inst.id) ?? 0}
++                    javaOk={javaOk}
++                    updateAvailable={modpackUpdates.has(inst.id)}
++                    onUpdate={() => handleUpdateModpack(inst)}
++                    selectionMode={selectionMode}
++                    selected={selectedIds.has(inst.id)}
++                    onSelect={() =>
++                      setSelectedIds((prev) => {
++                        const next = new Set(prev)
++                        if (next.has(inst.id)) next.delete(inst.id)
++                        else next.add(inst.id)
++                        return next
++                      })
++                    }
++                  />
++                )
++              })}
++            </div>
++          )}
++        </div>
++
++        {/* Bottom panels */}
++        {instances.length > 0 && (
++          <div className="panel-grid">
++            <WhatsNewPanel entries={whatsNew} />
++            <ActivityPanel
++              items={activity}
++              error={
++                activityQuery.isError
++                  ? t.activityStorage.loadFailed
++                  : activityMutation.isError
++                    ? t.activityStorage.saveFailed
++                    : null
++              }
++              onRetry={() => {
++                activityMutation.reset()
++                void activityQuery.refetch()
++              }}
++            />
++            <PlaytimePanel instances={instances} />
+           </div>
+         )}
+       </div>
+ 
+-      {/* Bottom panels */}
+-      {instances.length > 0 && (
+-        <div className="panel-grid">
+-          <WhatsNewPanel entries={whatsNew} />
+-          <ActivityPanel
+-            items={activity}
+-            error={
+-              activityQuery.isError
+-                ? t.activityStorage.loadFailed
+-                : activityMutation.isError
+-                  ? t.activityStorage.saveFailed
+-                  : null
+-            }
+-            onRetry={() => {
+-              activityMutation.reset()
+-              void activityQuery.refetch()
+-            }}
+-          />
+-          <PlaytimePanel instances={instances} />
+-        </div>
+-      )}
+-
+       {/* Jar drop toast */}
+       {jarToast && (
+         <div
 diff --git a/apps/renderer/src/renderer/src/styles/nexus.css b/apps/renderer/src/renderer/src/styles/nexus.css
 new file mode 100644
-index 0000000..672da19
+index 0000000..6c2a0e0
 --- /dev/null
 +++ b/apps/renderer/src/renderer/src/styles/nexus.css
-@@ -0,0 +1,156 @@
+@@ -0,0 +1,165 @@
 +:root {
-+  --bg: #111111;
-+  --surface: #191919;
-+  --surface-2: #202020;
-+  --surface-3: #252525;
-+  --surface-4: #2e2e2e;
-+  --sb: #151515;
-+  --sidebar-bg: #151515;
-+  --chrome-top: #151515;
-+  --border-r: #2b2b2b;
-+  --border-2: #383838;
-+  --line: #262626;
-+  --ink: #ffffff;
-+  --ink-2: #dddddd;
-+  --ink-3: #929292;
-+  --ink-4: #707070;
-+  --accent: #8138e8;
-+  --accent-hi: #984eff;
-+  --accent-lo: #6927c4;
-+  --radius: 10px;
-+  --sidebar-width: 60px;
++  --bg: #111111 !important;
++  --surface: #191919 !important;
++  --surface-2: #202020 !important;
++  --surface-3: #252525 !important;
++  --surface-4: #2e2e2e !important;
++  --sb: #151515 !important;
++  --sidebar-bg: #151515 !important;
++  --chrome-top: #151515 !important;
++  --border-r: #2b2b2b !important;
++  --border-2: #383838 !important;
++  --line: #262626 !important;
++  --ink: #ffffff !important;
++  --ink-2: #dddddd !important;
++  --ink-3: #929292 !important;
++  --ink-4: #707070 !important;
++  --accent: #8138e8 !important;
++  --accent-hi: #984eff !important;
++  --accent-lo: #6927c4 !important;
++  --radius: 10px !important;
++  --sidebar-width: 72px !important;
 +}
 +.nx-top {
 +  display: grid;
@@ -414,6 +1526,15 @@ index 0000000..672da19
 +    grid-template-columns: 1fr;
 +  }
 +}
++:root { color-scheme: dark; --sidebar-item-active-bg: var(--accent-tint); }
++.nx-hero { position: relative; overflow: hidden; }
++.nx-hero > * { position: relative; }
++.nx-hero > .nx-shade { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(8,8,8,.92), rgba(8,8,8,.2)); }
++.nx-head { display: flex; justify-content: space-between; align-items: center; color: var(--ink); }
++.nx-card { border: 0; text-align: left; font: inherit; cursor: pointer; min-height: 120px; justify-content: flex-end; background: linear-gradient(160deg, var(--accent-tint), var(--surface-2)); }
++.nx-card small, .nx-news p { color: var(--ink-3); margin: 0; }
++.launcher-sidebar a { border-radius: var(--radius-md); min-height: 44px; }
++.launcher-sidebar svg { color: var(--ink-2); }
 diff --git a/apps/tauri/src-tauri/tauri.nexus.conf.json b/apps/tauri/src-tauri/tauri.nexus.conf.json
 new file mode 100644
 index 0000000..1e411ed
@@ -427,3 +1548,73 @@ index 0000000..1e411ed
 +  "plugins": { "updater": { "endpoints": [] } },
 +  "bundle": { "createUpdaterArtifacts": false }
 +}
+diff --git a/locales/pt-BR.json b/locales/pt-BR.json
+new file mode 100644
+index 0000000..af8f2e0
+--- /dev/null
++++ b/locales/pt-BR.json
+@@ -0,0 +1,63 @@
++{
++  "nav": {
++    "header": "Navegar",
++    "library": "Visão geral",
++    "browse": "Explorar mods",
++    "news": "Novidades",
++    "content": "Modpacks",
++    "creator": "Modo criador",
++    "account": "Conta",
++    "settings": "Configurações",
++    "discord": "Discord"
++  },
++  "sidebar": {
++    "guest": "Visitante",
++    "signOut": "Sair",
++    "friends": "Amigos",
++    "noFriends": "Nenhum amigo adicionado.",
++    "notSignedIn": "NÃO CONECTADO",
++    "playEnabled": "PRONTO PARA JOGAR",
++    "collapse": "Recolher menu",
++    "expand": "Expandir menu"
++  },
++  "home": {
++    "yourInstances": "Suas instâncias",
++    "recent": "recentes",
++    "pinned": "fixadas",
++    "all": "todas",
++    "newBtn": "+ Nova",
++    "play": "JOGAR",
++    "install": "INSTALAR",
++    "stop": "PARAR",
++    "launching": "Iniciando...",
++    "running": "Em execução",
++    "update": "Atualizar",
++    "edit": "Editar",
++    "console": "CONSOLE",
++    "emptyTitle": "Nenhuma instância ainda",
++    "emptyDesc": "Crie sua primeira instância do Minecraft para começar",
++    "emptyBtn": "NOVA INSTÂNCIA",
++    "loading": "Carregando…",
++    "signInFirst": "Crie um perfil primeiro na tela de Contas.",
++    "whatsNew": "Novidades",
++    "activity": "Atividade",
++    "noActivity": "Nenhuma atividade recente",
++    "delete": "Excluir",
++    "cancel": "Cancelar",
++    "selectAll": "Selecionar tudo",
++    "crashTitle": "O MINECRAFT FECHOU COM ERRO",
++    "buyMinecraft": "Comprar Minecraft ↗",
++    "goToAccounts": "Ir para Contas →"
++  },
++  "skins": {
++    "navLabel": "Personagem",
++    "mySkins": "MINHAS SKINS",
++    "addSkin": "Adicionar skin",
++    "saveSkin": "Salvar skin",
++    "cancel": "Cancelar",
++    "delete": "Excluir",
++    "uploadSkin": "Enviar skin",
++    "classic": "Clássico",
++    "slim": "Fino"
++  }
++}
+\ No newline at end of file
