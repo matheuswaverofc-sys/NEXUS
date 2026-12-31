@@ -1340,11 +1340,11 @@ index 18599b9..6a5bc5e 100644
      </div>
 diff --git a/apps/renderer/src/renderer/src/components/library/NexusOverview.tsx b/apps/renderer/src/renderer/src/components/library/NexusOverview.tsx
 new file mode 100644
-index 0000000..7da6f02
+index 0000000..ca42773
 --- /dev/null
 +++ b/apps/renderer/src/renderer/src/components/library/NexusOverview.tsx
-@@ -0,0 +1,251 @@
-+import { loadCapes } from '@/lib/capes'
+@@ -0,0 +1,239 @@
++import { cachedCapes, loadCapes } from '@/lib/capes'
 +import { useEffect, useState } from 'react'
 +import { Link } from '@tanstack/react-router'
 +import type { Instance } from '@refract/core'
@@ -1374,7 +1374,7 @@ index 0000000..7da6f02
 +}
 +
 +// Guarda o que já foi carregado, para a tela não piscar ao voltar de outra aba.
-+const cache: { latest?: string; art?: string[]; skin?: Record<string, string>; cape?: Record<string, string | null> } = { skin: {}, cape: {} }
++const cache: { latest?: string; skin?: Record<string, string> } = { skin: {} }
 +
 +export function NexusOverview({
 +  instances,
@@ -1404,18 +1404,6 @@ index 0000000..7da6f02
 +  const [latest, setLatest] = useState<string | null>(cache.latest ?? null)
 +  const [busy, setBusy] = useState(false)
 +  const [friends, setFriends] = useState(false)
-+  // Artes oficiais vindas das notícias do Minecraft; sem internet, ficam os desenhos locais.
-+  const [art, setArt] = useState<string[]>(cache.art ?? [])
-+
-+  useEffect(() => {
-+    api.news
-+      .list()
-+      .then((items) => {
-+        cache.art = items.flatMap((i) => (i.imageUrl ? [i.imageUrl] : []))
-+        setArt(cache.art)
-+      })
-+      .catch(() => {})
-+  }, [])
 +
 +  const loadLatest = () =>
 +    void api.mc
@@ -1428,16 +1416,16 @@ index 0000000..7da6f02
 +
 +  useEffect(loadLatest, [])
 +
-+  const [cape, setCape] = useState<string | null>((uuid && cache.cape?.[uuid]) || null)
++  const [cape, setCape] = useState<string | null>(
++    (uuid && cachedCapes(uuid)?.find((c) => c.state === 'ACTIVE')?.dataUrl) || null
++  )
 +
 +  useEffect(() => {
-+    setCape((uuid && cache.cape?.[uuid]) || null)
 +    if (!uuid || account?.type === 'offline') return
 +    let alive = true
 +    loadCapes(uuid)
 +      .then((list) => {
 +        const active = list.find((c) => c.state === 'ACTIVE')?.dataUrl ?? null
-+        cache.cape![uuid] = active
 +        if (alive) setCape(active)
 +      })
 +      .catch(() => {})
@@ -1579,7 +1567,7 @@ index 0000000..7da6f02
 +            onClick={() => onLaunch(inst)}
 +          >
 +            <div className="nx-thumb">
-+              <img src={art[n + 1] ?? [c1, c2, c3, c4][n]} alt="" />
++              <img src={[c1, c2, c3, c4][n % 4]} alt="" />
 +              <span>{inst.modLoader ?? 'Vanilla'}</span>
 +            </div>
 +            <div className="nx-foot">
@@ -1593,6 +1581,103 @@ index 0000000..7da6f02
 +        ))}
 +      </div>
 +    </>
++  )
++}
+diff --git a/apps/renderer/src/renderer/src/components/modpacks/Publisher.tsx b/apps/renderer/src/renderer/src/components/modpacks/Publisher.tsx
+new file mode 100644
+index 0000000..0d93a16
+--- /dev/null
++++ b/apps/renderer/src/renderer/src/components/modpacks/Publisher.tsx
+@@ -0,0 +1,91 @@
++import { invoke } from '@tauri-apps/api/core'
++import { useState } from 'react'
++
++type Meta = { id: string; name: string; version: string; minecraft: string; loader: string }
++type Review = {
++  folder: string
++  digest: string
++  changes: { added: string[]; modified: string[]; removed: string[]; unchanged: number; bytes: number }
++  last: Meta | null
++  history: string[]
++}
++
++const EMPTY: Meta = { id: '', name: '', version: '1.0.0', minecraft: '', loader: 'fabric' }
++const LABELS = { name: 'Nome', version: 'Nova versão', minecraft: 'Versão do Minecraft', loader: 'Loader' }
++
++export function Publisher() {
++  const [review, setReview] = useState<Review | null>(null)
++  const [meta, setMeta] = useState<Meta>(EMPTY)
++  const [busy, setBusy] = useState(false)
++  const [msg, setMsg] = useState('')
++
++  async function analyze(pick: boolean) {
++    setBusy(true)
++    setMsg('')
++    try {
++      const next = await invoke<Review | null>('modpack_analyze', { pick })
++      if (next) {
++        setReview(next)
++        setMeta(next.last ?? { ...EMPTY, id: crypto.randomUUID() })
++      }
++    } catch (e) {
++      setMsg(String(e))
++    }
++    setBusy(false)
++  }
++
++  async function publish() {
++    if (!review || !window.confirm(`Publicar a versão ${meta.version}?`)) return
++    setBusy(true)
++    try {
++      await invoke('modpack_publish', { meta, digest: review.digest })
++      await analyze(false)
++      setMsg(`Versão ${meta.version} publicada neste computador.`)
++    } catch (e) {
++      setMsg(String(e))
++    }
++    setBusy(false)
++  }
++
++  const c = review?.changes
++  const total = c ? c.added.length + c.modified.length + c.removed.length : 0
++
++  return (
++    <section className="nx-pack nx-publisher">
++      <h2>Administrador</h2>
++      <button className="nx-secondary" disabled={busy} onClick={() => void analyze(true)}>
++        {busy ? 'Aguarde…' : 'Selecionar pasta do modpack'}
++      </button>
++      {review && c && (
++        <>
++          <p>{review.folder}</p>
++          <p>
++            {c.added.length} adicionados, {c.modified.length} modificados, {c.removed.length}{' '}
++            removidos, {c.unchanged} sem alteração ({(c.bytes / 1048576).toFixed(1)} MB novos)
++          </p>
++          <details>
++            <summary>Ver arquivos</summary>
++            {(['added', 'modified', 'removed'] as const).flatMap((kind) =>
++              c[kind].map((path) => (
++                <div key={path}>
++                  {{ added: '+', modified: '~', removed: '−' }[kind]} {path}
++                </div>
++              ))
++            )}
++          </details>
++          {(Object.keys(LABELS) as (keyof typeof LABELS)[]).map((key) => (
++            <label key={key}>
++              {LABELS[key]}
++              <input value={meta[key]} onChange={(e) => setMeta({ ...meta, [key]: e.target.value })} />
++            </label>
++          ))}
++          <button className="nx-primary" disabled={busy || total === 0} onClick={() => void publish()}>
++            Publicar versão
++          </button>
++          <p>Histórico: {review.history.join(', ') || 'nenhuma versão publicada'}</p>
++        </>
++      )}
++      {msg && <p role="status">{msg}</p>}
++    </section>
 +  )
 +}
 diff --git a/apps/renderer/src/renderer/src/components/ui/Icon.tsx b/apps/renderer/src/renderer/src/components/ui/Icon.tsx
@@ -1662,19 +1747,24 @@ index f053e7b..e684295 100644
    walk?: boolean
 diff --git a/apps/renderer/src/renderer/src/lib/capes.ts b/apps/renderer/src/renderer/src/lib/capes.ts
 new file mode 100644
-index 0000000..3e4669e
+index 0000000..c31b87b
 --- /dev/null
 +++ b/apps/renderer/src/renderer/src/lib/capes.ts
-@@ -0,0 +1,37 @@
+@@ -0,0 +1,48 @@
 +import { api } from '@/lib/api'
 +
 +type Capes = Awaited<ReturnType<typeof api.auth.fetchCapes>>
 +
-+const cache = new Map<string, Capes>()
++const cache = new Map<string, { list: Capes; at: number }>()
++const MAX_AGE = 5 * 60_000
 +const pending = new Map<string, Promise<Capes>>()
 +
-+export const cachedCapes = (uuid: string) => cache.get(uuid)
-+export const storeCapes = (uuid: string, capes: Capes) => void cache.set(uuid, capes)
++export const cachedCapes = (uuid: string) => cache.get(uuid)?.list
++
++export function storeCapes(uuid: string, list: Capes) {
++  pending.delete(uuid) // um pedido em andamento ficou desatualizado
++  cache.set(uuid, { list, at: Date.now() })
++}
 +
 +async function request(uuid: string) {
 +  for (let attempt = 0; ; attempt++) {
@@ -1690,16 +1780,22 @@ index 0000000..3e4669e
 +// Um pedido por conta: telas diferentes dividem o mesmo resultado.
 +export function loadCapes(uuid: string): Promise<Capes> {
 +  const saved = cache.get(uuid)
-+  if (saved) return Promise.resolve(saved)
++  if (saved && Date.now() - saved.at < MAX_AGE) return Promise.resolve(saved.list)
 +  let job = pending.get(uuid)
 +  if (!job) {
-+    job = request(uuid)
-+      .then((list) => {
-+        cache.set(uuid, list)
++    const mine: Promise<Capes> = request(uuid).then(
++      (list) => {
++        if (pending.get(uuid) !== mine) return cache.get(uuid)?.list ?? list
++        storeCapes(uuid, list)
 +        return list
-+      })
-+      .finally(() => pending.delete(uuid))
-+    pending.set(uuid, job)
++      },
++      (e) => {
++        if (pending.get(uuid) === mine) pending.delete(uuid)
++        throw e
++      }
++    )
++    pending.set(uuid, mine)
++    job = mine
 +  }
 +  return job
 +}
@@ -1928,7 +2024,7 @@ index 3870d8b..27f4b0e 100644
  export const routeTree = rootRouteImport
    ._addFileChildren(rootRouteChildren)
 diff --git a/apps/renderer/src/renderer/src/routes/index.tsx b/apps/renderer/src/renderer/src/routes/index.tsx
-index 768da38..be89b07 100644
+index 768da38..7a114a1 100644
 --- a/apps/renderer/src/renderer/src/routes/index.tsx
 +++ b/apps/renderer/src/renderer/src/routes/index.tsx
 @@ -22,6 +22,7 @@ import { InstallProgress } from '@/components/minecraft/InstallProgress'
@@ -1986,7 +2082,7 @@ index 768da38..be89b07 100644
    const hasProfile = activeAccount != null
    const canPlayMinecraft = activeAccount?.canPlayMinecraft ?? false
  
-@@ -1989,596 +1966,615 @@ function Library() {
+@@ -1989,596 +1966,616 @@ function Library() {
        })
      return base
    })()
@@ -2079,6 +2175,7 @@ index 768da38..be89b07 100644
 +        </header>
 +      ) : (
 +      <NexusOverview
++        key={activeAccount?.uuid ?? 'sem-conta'}
 +        instances={instances}
 +        account={activeAccount}
 +        busyIds={launchingIds}
@@ -3347,27 +3444,63 @@ index 2339183..0000000
 -  )
 -}
 diff --git a/apps/renderer/src/renderer/src/routes/settings/index.tsx b/apps/renderer/src/renderer/src/routes/settings/index.tsx
-index 583ff67..df99a5f 100644
+index 583ff67..8192bb5 100644
 --- a/apps/renderer/src/renderer/src/routes/settings/index.tsx
 +++ b/apps/renderer/src/renderer/src/routes/settings/index.tsx
-@@ -751,6 +751,7 @@ function Settings() {
-         style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 360px', gap: 18 }}
-       >
+@@ -753,6 +753,7 @@ function Settings() {
          <div style={{ display: 'grid', gap: 14 }}>
-+          <div hidden>
            <Panel title={t.settings.appearance}>
              <div style={{ display: 'grid', gap: 12 }}>
++              <div hidden>
                <Field label={t.settings.accentColor} note={t.settings.accentColorNote}>
-@@ -1064,6 +1065,7 @@ function Settings() {
+                 <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                   <Segmented>
+@@ -828,7 +829,9 @@ function Settings() {
+                   />
+                 </div>
                </Field>
-             </div>
-           </Panel>
-+          </div>
++              </div>
  
-           <Panel title={t.settings.launchBehavior}>
-             <div style={{ display: 'grid', gap: 12 }}>
++              <div hidden>
+               <Field label={t.settings.theme} note={t.settings.themeNote}>
+                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                   <Segmented>
+@@ -859,6 +862,7 @@ function Settings() {
+                   </Button>
+                 </div>
+               </Field>
++              </div>
+ 
+               {supportsWindowTransparency && (
+                 <Field
+@@ -923,6 +927,7 @@ function Settings() {
+                 </div>
+               </Field>
+ 
++              <div hidden>
+               <Field label={t.settings.sidebarWidth} note={t.settings.sidebarNote}>
+                 <Segmented>
+                   {SIDEBAR_WIDTHS_VALUES.map((value, i) => (
+@@ -937,7 +942,9 @@ function Settings() {
+                   ))}
+                 </Segmented>
+               </Field>
++              </div>
+ 
++              <div hidden>
+               <Field label={t.settings.language} note={t.settings.languageNote}>
+                 <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+                   <div style={{ position: 'relative', width: 260, maxWidth: '100%' }}>
+@@ -986,6 +993,7 @@ function Settings() {
+                   />
+                 )}
+               </Field>
++              </div>
+ 
+               <Field label={t.settings.interfaceFont} note={t.settings.interfaceFontNote}>
+                 <div style={{ display: 'grid', gap: 8 }}>
 diff --git a/apps/renderer/src/renderer/src/routes/skins/index.tsx b/apps/renderer/src/renderer/src/routes/skins/index.tsx
-index be1309d..fecb0f3 100644
+index be1309d..21e64dc 100644
 --- a/apps/renderer/src/renderer/src/routes/skins/index.tsx
 +++ b/apps/renderer/src/renderer/src/routes/skins/index.tsx
 @@ -1,8 +1,8 @@
@@ -3382,32 +3515,85 @@ index be1309d..fecb0f3 100644
  import { invalidateSkinFaceCache, primeSkinFaceCacheFromSkinUrl } from '@/lib/skin-face'
  import { useT } from '@/i18n'
  import { authErrorMessage } from '@/lib/auth-errors'
-@@ -18,7 +18,7 @@ export interface SavedSkinClient {
+@@ -18,7 +18,17 @@ export interface SavedSkinClient {
  }
  
  function fmtDate(iso: string) {
 -  return new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })
 +  return new Date(iso).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short', year: 'numeric' })
++}
++
++const NAMES_KEY = 'nexus-skin-names'
++
++function readNames(): Record<string, string> {
++  try {
++    return JSON.parse(localStorage.getItem(NAMES_KEY) ?? '{}') ?? {}
++  } catch {
++    return {}
++  }
  }
  
  export default function SkinsPage() {
-@@ -39,9 +39,7 @@ function SkinsPage_() {
+@@ -30,7 +40,6 @@ function SkinsPage_() {
+   const [skins, setSkins] = useState<SavedSkinClient[]>([])
+   const [selected, setSelected] = useState<SavedSkinClient | null>(null)
+   const [skinUrl, setSkinUrl] = useState<string | null>(null)
+-  const [accounts, setAccounts] = useState<SafeAccount[]>([])
+   const [activeAccount, setActiveAccount] = useState<SafeAccount | null>(null)
+   const [applying, setApplying] = useState(false)
+   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+@@ -39,9 +48,24 @@ function SkinsPage_() {
    const [newVariant, setNewVariant] = useState<'classic' | 'slim'>('classic')
    const [newPath, setNewPath] = useState<string | null>(null)
    const [newUrl, setNewUrl] = useState<string | null>(null)
 -  const [renaming, setRenaming] = useState<string | null>(null)
 -  const [renameVal, setRenameVal] = useState('')
 -  const nameInputRef = useRef<HTMLInputElement>(null)
++  const [names, setNames] = useState<Record<string, string>>(readNames)
++  const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null)
++  const nameOf = (skin: SavedSkinClient) => names[skin.id] ?? skin.name
++
++  function commitRename() {
++    const value = renaming?.value.trim()
++    if (renaming && value) {
++      const next = { ...names, [renaming.id]: value }
++      setNames(next)
++      try {
++        localStorage.setItem(NAMES_KEY, JSON.stringify(next))
++      } catch {
++        setMsg({ ok: false, text: 'Não foi possível salvar o novo nome.' })
++      }
++    }
++    setRenaming(null)
++  }
 +  const [filter, setFilter] = useState<'all' | 'classic' | 'slim'>('all')
  
    async function refresh() {
      const list = await api.skins.list().catch(() => [])
-@@ -119,6 +117,45 @@ function SkinsPage_() {
-     accounts.find((a) => a.type === 'microsoft') ??
-     (activeAccount?.type === 'microsoft' ? activeAccount : null)
+@@ -60,10 +84,6 @@ function SkinsPage_() {
  
+   useEffect(() => {
+     refresh()
+-    api.auth
+-      .accounts()
+-      .then(setAccounts)
+-      .catch(() => {})
+     api.auth
+       .active()
+       .then(setActiveAccount)
+@@ -115,9 +135,49 @@ function SkinsPage_() {
+     }
+   }
+ 
+-  const msAccount =
+-    accounts.find((a) => a.type === 'microsoft') ??
+-    (activeAccount?.type === 'microsoft' ? activeAccount : null)
++  // Sempre a conta selecionada, nunca outra conta Microsoft salva.
++  const msAccount = activeAccount?.type === 'microsoft' ? activeAccount : null
++
 +  const msUuid = msAccount?.uuid
-+  const [capes, setCapes] = useState(() => (msUuid && cachedCapes(msUuid)) || [])
++  const [owned, setOwned] = useState<{ uuid: string; list: NonNullable<ReturnType<typeof cachedCapes>> }>()
++  const capes = owned && owned.uuid === msUuid ? owned.list : ((msUuid && cachedCapes(msUuid)) || [])
 +  const [capeTry, setCapeTry] = useState(0)
 +  const [capeState, setCapeState] = useState<'loading' | 'ready' | 'saving' | 'error'>('loading')
 +  const activeCape = capes.find((c) => c.state === 'ACTIVE')
@@ -3415,11 +3601,12 @@ index be1309d..fecb0f3 100644
 +  useEffect(() => {
 +    if (!msUuid) return
 +    let alive = true
++    setMsg(null)
 +    setCapeState(cachedCapes(msUuid) ? 'ready' : 'loading')
 +    loadCapes(msUuid)
 +      .then((list) => {
 +        if (!alive) return
-+        setCapes(list)
++        setOwned({ uuid: msUuid, list })
 +        setCapeState('ready')
 +      })
 +      .catch(() => alive && setCapeState('error'))
@@ -3436,7 +3623,7 @@ index be1309d..fecb0f3 100644
 +      await api.auth.setCape(msUuid, id)
 +      const next = capes.map((c) => ({ ...c, state: c.id === id ? 'ACTIVE' : 'INACTIVE' }))
 +      storeCapes(msUuid, next)
-+      setCapes(next)
++      setOwned({ uuid: msUuid, list: next })
 +      setMsg({ ok: true, text: id ? 'Capa aplicada.' : 'Capa removida.' })
 +    } catch (e) {
 +      setMsg({ ok: false, text: authErrorMessage(e, t.authErrors, t.home.unknownError) })
@@ -3444,11 +3631,10 @@ index be1309d..fecb0f3 100644
 +      setCapeState('ready')
 +    }
 +  }
-+
+ 
    async function handleApply() {
      if (!selected || !msAccount) return
-     setApplying(true)
-@@ -136,526 +173,174 @@ function SkinsPage_() {
+@@ -136,526 +196,198 @@ function SkinsPage_() {
      }
    }
  
@@ -3495,7 +3681,7 @@ index be1309d..fecb0f3 100644
 +          </button>
 +        </header>
 +        <div className="nx-stage">
-+          {skinUrl && <SkinViewer3D skinUrl={skinUrl} width={230} height={300} rotate={false} />}
++          {skinUrl && <SkinViewer3D skinUrl={skinUrl} width={230} height={300} walk rotate={false} />}
          </div>
 -
 -        {/* List */}
@@ -3546,7 +3732,7 @@ index be1309d..fecb0f3 100644
 +        <aside>
 +          {selected ? (
 +            <>
-+              <h2>{selected.name}</h2>
++              <h2>{nameOf(selected)}</h2>
 +              <p>{label(selected.variant)}</p>
 +              <small>Adicionada em {fmtDate(selected.addedAt)}</small>
 +              <button className="nx-primary" onClick={handleApply} disabled={!msAccount || applying}>
@@ -3588,7 +3774,7 @@ index be1309d..fecb0f3 100644
 +            <option value="classic">Clássico (Steve)</option>
 +            <option value="slim">Slim (Alex)</option>
 +          </select>
-+          {newUrl && <SkinThumb url={newUrl} slim={newVariant === 'slim'} />}
++          {newUrl && <SkinViewer3D skinUrl={newUrl} width={120} height={180} walk />}
 +          <button className="nx-primary" onClick={handleAdd} disabled={adding || !newName.trim()}>
 +            {adding ? 'Salvando…' : 'Salvar'}
 +          </button>
@@ -3633,7 +3819,32 @@ index be1309d..fecb0f3 100644
 -                  borderRadius: 'var(--radius-lg)',
 -                  padding: 16,
 -                  border: '1px solid var(--border-r)',
--                }}
++      <div className="nx-skins-head">
++        <strong>Minhas Skins</strong>
++        <hr />
++        <select value={filter} onChange={(e) => setFilter(e.target.value as typeof filter)}>
++          <option value="all">Todas as skins</option>
++          <option value="classic">Clássicas</option>
++          <option value="slim">Slim</option>
++        </select>
++      </div>
++      <div className="nx-skins-grid">
++        {shown.map((skin) => (
++          <div key={skin.id} className="nx-skin" aria-current={selected?.id === skin.id}>
++            <button className="nx-skin-pick" onClick={() => void pick(skin)}>
++              <SavedThumb skin={skin} />
++            </button>
++            {renaming?.id === skin.id ? (
++              <input
++                autoFocus
++                aria-label="Novo nome"
++                value={renaming.value}
++                onChange={(e) => setRenaming({ id: skin.id, value: e.target.value })}
++                onBlur={commitRename}
++                onKeyDown={(e) => {
++                  if (e.key === 'Enter') commitRename()
++                  if (e.key === 'Escape') setRenaming(null)
+                 }}
 -              >
 -                <SkinViewer3D skinUrl={newUrl} width={180} height={280} walk rotate />
 -              </div>
@@ -3732,24 +3943,7 @@ index be1309d..fecb0f3 100644
 -                </div>
 -              </div>
 -            </div>
-+      <div className="nx-skins-head">
-+        <strong>Minhas Skins</strong>
-+        <hr />
-+        <select value={filter} onChange={(e) => setFilter(e.target.value as typeof filter)}>
-+          <option value="all">Todas as skins</option>
-+          <option value="classic">Clássicas</option>
-+          <option value="slim">Slim</option>
-+        </select>
-+      </div>
-+      <div className="nx-skins-grid">
-+        {shown.map((skin) => (
-+          <div key={skin.id} className="nx-skin" aria-current={selected?.id === skin.id}>
-+            <button className="nx-skin-pick" onClick={() => void pick(skin)}>
-+              <SavedThumb skin={skin} />
-+            </button>
-+            <b>{skin.name}</b>
-+            <small>{label(skin.variant)}</small>
-           </div>
+-          </div>
 -        ) : selected ? (
 -          /* ── Selected skin viewer ── */
 -          <div
@@ -3797,7 +3991,18 @@ index be1309d..fecb0f3 100644
 -                justifyContent: 'center',
 -                maxWidth: 400,
 -              }}
--            >
++              />
++            ) : (
++              <b onDoubleClick={() => setRenaming({ id: skin.id, value: nameOf(skin) })}>
++                {nameOf(skin)}
++              </b>
++            )}
++            <button
++              className="nx-rename"
++              title="Renomear"
++              aria-label="Renomear"
++              onClick={() => setRenaming({ id: skin.id, value: nameOf(skin) })}
+             >
 -              {msAccount && (
 -                <Button
 -                  variant="primary"
@@ -3825,6 +4030,10 @@ index be1309d..fecb0f3 100644
 -                {t.skins.delete}
 -              </Button>
 -            </div>
++              ✎
++            </button>
++            <small>{label(skin.variant)}</small>
++          </div>
 +        ))}
 +        <button className="nx-skin nx-skin-new" onClick={handleBrowse}>
 +          <span>+</span>
@@ -4126,12 +4335,13 @@ index be1309d..fecb0f3 100644
  }
 diff --git a/apps/renderer/src/renderer/src/routes/sync/index.tsx b/apps/renderer/src/renderer/src/routes/sync/index.tsx
 new file mode 100644
-index 0000000..799e658
+index 0000000..7a05451
 --- /dev/null
 +++ b/apps/renderer/src/renderer/src/routes/sync/index.tsx
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,65 @@
 +import { createFileRoute, Link } from '@tanstack/react-router'
 +
++import { Publisher } from '@/components/modpacks/Publisher'
 +import { useInstances } from '@/hooks/use-instances'
 +import { api } from '@/lib/api'
 +
@@ -4174,7 +4384,7 @@ index 0000000..799e658
 +        </button>
 +      </header>
 +      <p className="nx-note">
-+        A publicação e a atualização pelo Google Drive ainda não estão disponíveis. Por enquanto,
++        Já dá para publicar versões neste computador. O envio ao Google Drive e a atualização dos jogadores ainda não estão disponíveis. Por enquanto,
 +        esta página lista suas instâncias com mods.
 +      </p>
 +      {isLoading ? (
@@ -4190,6 +4400,7 @@ index 0000000..799e658
 +          {others.map((p) => card(p))}
 +        </>
 +      )}
++      <Publisher />
 +    </div>
 +  )
 +}
@@ -4209,10 +4420,10 @@ index 86411c9..ca33741 100644
  function applyDocumentLanguage(lang: Lang): void {
 diff --git a/apps/renderer/src/renderer/src/styles/nexus.css b/apps/renderer/src/renderer/src/styles/nexus.css
 new file mode 100644
-index 0000000..9741818
+index 0000000..01ac25c
 --- /dev/null
 +++ b/apps/renderer/src/renderer/src/styles/nexus.css
-@@ -0,0 +1,320 @@
+@@ -0,0 +1,324 @@
 +:root {
 +  --bg: #111111 !important;
 +  --surface: #191919 !important;
@@ -4256,10 +4467,8 @@ index 0000000..9741818
 +  justify-content: center;
 +  align-items: flex-start;
 +  gap: 10px;
-+  /* Put your own art at public/nexus/hero.jpg */
 +  background:
 +    linear-gradient(90deg, rgba(10, 10, 10, 0.9), rgba(10, 10, 10, 0.25)),
-+    url('/nexus/hero.jpg') center / cover,
 +    #1b1b1b;
 +}
 +.nx-hero h1 {
@@ -4533,6 +4742,257 @@ index 0000000..9741818
 +.nx-pack-main { padding: 20px; }
 +.nx-pack-main .nx-pack-cover { width: 220px; height: 150px; }
 +.nx-packs a.nx-secondary { display: inline-flex; align-items: center; text-decoration: none; }
++.nx-rename { position: absolute; right: 8px; bottom: 8px; border: 0; background: none; color: #bbb; cursor: pointer; }
++.nx-skin small { padding-right: 24px; }
++.nx-publisher { flex-direction: column; align-items: stretch; }
++.nx-publisher label { display: grid; gap: 4px; color: #9c9c9c; }
++.nx-publisher input { padding: 8px 10px; border: 1px solid #2a2a2a; border-radius: var(--radius-md); background: #0e0e0e; color: #fff; }
++.nx-publisher h2 { margin: 0; font-size: 16px; }
+diff --git a/apps/tauri/src-tauri/src/lib.rs b/apps/tauri/src-tauri/src/lib.rs
+index c3212b3..ac19645 100644
+--- a/apps/tauri/src-tauri/src/lib.rs
++++ b/apps/tauri/src-tauri/src/lib.rs
+@@ -6,6 +6,8 @@ mod cf;
+ mod config;
+ mod content;
+ mod creator;
++mod modpack_core;
++mod modpack_publish;
+ mod discord;
+ mod downloader;
+ mod error;
+@@ -188,6 +190,8 @@ pub fn run() {
+             auth::auth_rename_offline,
+             auth::auth_set_active,
+             auth::auth_logout,
++            modpack_publish::modpack_analyze,
++            modpack_publish::modpack_publish,
+             skins::skins_list,
+             skins::skins_add,
+             skins::skins_delete,
+diff --git a/apps/tauri/src-tauri/src/modpack_core.rs b/apps/tauri/src-tauri/src/modpack_core.rs
+new file mode 100644
+index 0000000..4714ebb
+--- /dev/null
++++ b/apps/tauri/src-tauri/src/modpack_core.rs
+@@ -0,0 +1,177 @@
++//! Manifesto e publicação local de modpacks. Só as pastas de ROOTS entram,
++//! então saves, options.txt e outros arquivos pessoais nunca são publicados.
++use serde::{Deserialize, Serialize};
++use sha2::{Digest, Sha256};
++use std::{fs, io, path::Path};
++
++const ROOTS: [&str; 7] = ["mods", "config", "defaultconfigs", "scripts", "kubejs", "resourcepacks", "shaderpacks"];
++const STORE: &str = ".nexus";
++
++#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
++pub struct Entry { pub path: String, pub sha256: String, pub size: u64, pub policy: String }
++
++#[derive(Serialize, Deserialize, Clone, Default, Debug)]
++pub struct Meta { pub id: String, pub name: String, pub version: String, pub minecraft: String, pub loader: String }
++
++#[derive(Serialize, Deserialize, Clone, Default, Debug)]
++pub struct Manifest { #[serde(flatten)] pub meta: Meta, pub files: Vec<Entry> }
++
++#[derive(Serialize, Default, Debug)]
++pub struct Changes { pub added: Vec<String>, pub modified: Vec<String>, pub removed: Vec<String>, pub unchanged: usize, pub bytes: u64 }
++
++fn hash(path: &Path) -> io::Result<(String, u64)> {
++    let mut file = fs::File::open(path)?;
++    let mut sha = Sha256::new();
++    let mut buf = vec![0u8; 65536];
++    let mut size = 0;
++    loop {
++        let n = io::Read::read(&mut file, &mut buf)?;
++        if n == 0 { break; }
++        sha.update(&buf[..n]);
++        size += n as u64;
++    }
++    Ok((hex::encode(sha.finalize()), size))
++}
++
++fn walk(dir: &Path, rel: &str, out: &mut Vec<Entry>) -> io::Result<()> {
++    for item in fs::read_dir(dir)? {
++        let item = item?;
++        let name = item.file_name().into_string().map_err(|_| io::Error::other("nome de arquivo inválido"))?;
++        let kind = item.file_type()?; // não segue atalhos (symlinks)
++        let path = format!("{rel}/{name}");
++        if name.starts_with('.') { continue; }
++        if kind.is_dir() {
++            walk(&item.path(), &path, out)?;
++        } else if kind.is_file() {
++            let (sha256, size) = hash(&item.path())?;
++            let shared = path.starts_with("config/") || path.starts_with("defaultconfigs/");
++            let policy = if shared { "preserve-if-modified" } else { "managed" };
++            out.push(Entry { path, sha256, size, policy: policy.into() });
++        }
++    }
++    Ok(())
++}
++
++pub fn scan(dir: &Path) -> io::Result<Vec<Entry>> {
++    let mut out = Vec::new();
++    for root in ROOTS {
++        let path = dir.join(root);
++        if fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()) { walk(&path, root, &mut out)?; }
++    }
++    out.sort_by(|a, b| a.path.cmp(&b.path));
++    Ok(out)
++}
++
++pub fn diff(old: &[Entry], new: &[Entry]) -> Changes {
++    let mut c = Changes::default();
++    for e in new {
++        match old.iter().find(|o| o.path == e.path) {
++            None => { c.added.push(e.path.clone()); c.bytes += e.size; }
++            Some(o) if o.sha256 != e.sha256 => { c.modified.push(e.path.clone()); c.bytes += e.size; }
++            Some(o) if o.policy != e.policy => c.modified.push(e.path.clone()),
++            Some(_) => c.unchanged += 1,
++        }
++    }
++    c.removed = old.iter().filter(|o| !new.iter().any(|e| e.path == o.path)).map(|o| o.path.clone()).collect();
++    c
++}
++
++/// Assinatura do que foi revisado: se a pasta mudar depois, não publica.
++pub fn digest(files: &[Entry]) -> String {
++    let mut sha = Sha256::new();
++    for f in files { sha.update(format!("{}\0{}\n", f.path, f.sha256)); }
++    hex::encode(sha.finalize())
++}
++
++pub fn latest(dir: &Path) -> io::Result<Option<Manifest>> {
++    match fs::read(dir.join(STORE).join("manifest.json")) {
++        Ok(data) => Ok(Some(serde_json::from_slice(&data)?)),
++        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
++        Err(e) => Err(e),
++    }
++}
++
++pub fn history(dir: &Path) -> Vec<String> {
++    let mut list: Vec<String> = fs::read_dir(dir.join(STORE).join("versions")).into_iter().flatten().flatten()
++        .filter_map(|e| e.file_name().to_str()?.strip_suffix(".json").map(String::from)).collect();
++    list.sort_by_key(|v| v.split('.').map(|n| n.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>());
++    list
++}
++
++fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
++    let tmp = path.with_extension("tmp");
++    fs::write(&tmp, data)?;
++    fs::rename(tmp, path)
++}
++
++pub fn publish(dir: &Path, meta: Meta, reviewed: &str) -> Result<Manifest, String> {
++    let io = |e: io::Error| format!("Erro de arquivo: {e}");
++    let v = &meta.version;
++    let parts: Vec<_> = v.split('.').collect();
++    if parts.len() != 3 || parts.iter().any(|p| p.parse::<u32>().is_err()) {
++        return Err("Use a versão no formato 1.0.0.".into());
++    }
++    if [&meta.id, &meta.name, &meta.minecraft, &meta.loader].iter().any(|s| s.trim().is_empty()) {
++        return Err("Preencha nome, versão do Minecraft e loader.".into());
++    }
++    let files = scan(dir).map_err(io)?;
++    if digest(&files) != reviewed { return Err("A pasta mudou depois da análise. Analise de novo.".into()); }
++    let store = dir.join(STORE);
++    let version_file = store.join("versions").join(format!("{v}.json"));
++    if version_file.exists() { return Err(format!("A versão {v} já foi publicada.")); }
++    if let Some(old) = latest(dir).map_err(io)? {
++        let c = diff(&old.files, &files);
++        if c.added.len() + c.modified.len() + c.removed.len() == 0 { return Err("Nada mudou desde a última versão.".into()); }
++    } else if files.is_empty() {
++        return Err("Nenhum arquivo de modpack nesta pasta.".into());
++    }
++    fs::create_dir_all(store.join("objects")).map_err(io)?;
++    fs::create_dir_all(store.join("versions")).map_err(io)?;
++    // Cada conteúdo é guardado uma única vez, com o hash como nome.
++    for f in &files {
++        let object = store.join("objects").join(&f.sha256);
++        if hash(&object).is_ok_and(|(h, _)| h == f.sha256) { continue; }
++        let tmp = object.with_extension("tmp");
++        fs::copy(dir.join(&f.path), &tmp).map_err(io)?;
++        if hash(&tmp).map_err(io)?.0 != f.sha256 { return Err(format!("Cópia corrompida: {}", f.path)); }
++        fs::rename(tmp, object).map_err(io)?;
++    }
++    let manifest = Manifest { meta, files };
++    let data = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
++    write_atomic(&version_file, &data).map_err(io)?;
++    write_atomic(&store.join("manifest.json"), &data).map_err(io)?; // por último
++    Ok(manifest)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    fn put(d: &Path, p: &str, s: &str) { fs::create_dir_all(d.join(p).parent().unwrap()).unwrap(); fs::write(d.join(p), s).unwrap(); }
++    fn meta(v: &str) -> Meta { Meta { id: "a".into(), name: "A".into(), version: v.into(), minecraft: "1.20.1".into(), loader: "fabric".into() } }
++    fn go(d: &Path, v: &str) -> Result<Manifest, String> { publish(d, meta(v), &digest(&scan(d).unwrap())) }
++
++    #[test]
++    fn fluxo_completo() {
++        let d = std::env::temp_dir().join(format!("nexus-{}", std::process::id()));
++        let _ = fs::remove_dir_all(&d);
++        put(&d, "mods/a.jar", "a"); put(&d, "mods/b.jar", "b"); put(&d, "config/c.json", "1");
++        put(&d, "saves/w/level.dat", "mundo"); put(&d, "options.txt", "x");
++        let first = go(&d, "1.0.0").unwrap();
++        assert_eq!(first.files.len(), 3); // pessoais ficam de fora
++        assert_eq!(first.files[0].policy, "preserve-if-modified");
++        assert!(go(&d, "1.0.1").unwrap_err().contains("Nada mudou"));
++        put(&d, "config/c.json", "2"); put(&d, "mods/n.jar", "n"); fs::remove_file(d.join("mods/b.jar")).unwrap();
++        let c = diff(&first.files, &scan(&d).unwrap());
++        assert_eq!((c.added.len(), c.modified.len(), c.removed.len(), c.unchanged), (1, 1, 1, 1));
++        assert!(publish(&d, meta("1.1.0"), "antigo").unwrap_err().contains("mudou"));
++        assert!(go(&d, "../x").is_err());
++        assert!(go(&d, "1.0.0").unwrap_err().contains("já foi"));
++        // objeto corrompido é refeito
++        fs::write(d.join(".nexus/objects").join(&first.files[1].sha256), "lixo").unwrap();
++        go(&d, "1.1.0").unwrap();
++        assert_eq!(hash(&d.join(".nexus/objects").join(&first.files[1].sha256)).unwrap().0, first.files[1].sha256);
++        assert_eq!(history(&d), ["1.0.0", "1.1.0"]);
++        assert_eq!(latest(&d).unwrap().unwrap().meta.version, "1.1.0");
++        fs::remove_dir_all(d).unwrap();
++    }
++}
+diff --git a/apps/tauri/src-tauri/src/modpack_publish.rs b/apps/tauri/src-tauri/src/modpack_publish.rs
+new file mode 100644
+index 0000000..b767be3
+--- /dev/null
++++ b/apps/tauri/src-tauri/src/modpack_publish.rs
+@@ -0,0 +1,34 @@
++use crate::modpack_core::{self as core, Changes, Meta};
++use serde::Serialize;
++use std::{path::PathBuf, sync::Mutex};
++use tauri_plugin_dialog::DialogExt;
++
++// A pasta só vem do seletor do sistema; a página nunca envia caminhos.
++static PICKED: Mutex<Option<PathBuf>> = Mutex::new(None);
++
++#[derive(Serialize)]
++pub struct Review { folder: String, digest: String, changes: Changes, last: Option<Meta>, history: Vec<String> }
++
++#[tauri::command]
++pub async fn modpack_analyze(app: tauri::AppHandle, pick: bool) -> Result<Option<Review>, String> {
++    if pick {
++        let Some(chosen) = app.dialog().file().blocking_pick_folder() else { return Ok(None) };
++        *PICKED.lock().map_err(|e| e.to_string())? = Some(chosen.into_path().map_err(|e| e.to_string())?);
++    }
++    let Some(dir) = PICKED.lock().map_err(|e| e.to_string())?.clone() else { return Ok(None) };
++    let files = core::scan(&dir).map_err(|e| format!("Erro ao ler a pasta: {e}"))?;
++    let last = core::latest(&dir).map_err(|e| format!("Manifesto ilegível: {e}"))?;
++    Ok(Some(Review {
++        folder: dir.display().to_string(),
++        digest: core::digest(&files),
++        changes: core::diff(last.as_ref().map_or(&[][..], |m| &m.files), &files),
++        last: last.map(|m| m.meta),
++        history: core::history(&dir),
++    }))
++}
++
++#[tauri::command]
++pub async fn modpack_publish(meta: Meta, digest: String) -> Result<(), String> {
++    let dir = PICKED.lock().map_err(|e| e.to_string())?.clone().ok_or("Selecione a pasta primeiro.")?;
++    core::publish(&dir, meta, &digest).map(|_| ())
++}
 diff --git a/apps/tauri/src-tauri/tauri.nexus.conf.json b/apps/tauri/src-tauri/tauri.nexus.conf.json
 new file mode 100644
 index 0000000..1e411ed
