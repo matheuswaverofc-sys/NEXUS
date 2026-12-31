@@ -1234,10 +1234,10 @@ index 3bbfe92..562b371 100644
        {update?.phase === 'available' && laterVersion !== update.version && (
 diff --git a/apps/renderer/src/renderer/src/components/library/NexusOverview.tsx b/apps/renderer/src/renderer/src/components/library/NexusOverview.tsx
 new file mode 100644
-index 0000000..0e5d1eb
+index 0000000..ce846f6
 --- /dev/null
 +++ b/apps/renderer/src/renderer/src/components/library/NexusOverview.tsx
-@@ -0,0 +1,246 @@
+@@ -0,0 +1,257 @@
 +import { useEffect, useState } from 'react'
 +import { Link } from '@tanstack/react-router'
 +import type { Instance } from '@refract/core'
@@ -1266,6 +1266,9 @@ index 0000000..0e5d1eb
 +  return PHRASES[sum % PHRASES.length]
 +}
 +
++// Guarda o que já foi carregado, para a tela não piscar ao voltar de outra aba.
++const cache: { latest?: string; art?: string[]; skin?: Record<string, string>; cape?: Record<string, string | null> } = { skin: {}, cape: {} }
++
 +export function NexusOverview({
 +  instances,
 +  account,
@@ -1289,42 +1292,50 @@ index 0000000..0e5d1eb
 +  onSignedOut: () => void
 +  onCreate: () => void
 +}) {
-+  const [skin, setSkin] = useState<string | null>(null)
-+  const [latest, setLatest] = useState<string | null>(null)
++  const uuid = account?.uuid
++  const [skin, setSkin] = useState<string | null>((uuid && cache.skin?.[uuid]) || null)
++  const [latest, setLatest] = useState<string | null>(cache.latest ?? null)
 +  const [busy, setBusy] = useState(false)
 +  const [friends, setFriends] = useState(false)
-+  const uuid = account?.uuid
 +  // Artes oficiais vindas das notícias do Minecraft; sem internet, ficam os desenhos locais.
-+  const [art, setArt] = useState<string[]>([])
++  const [art, setArt] = useState<string[]>(cache.art ?? [])
 +
 +  useEffect(() => {
 +    api.news
 +      .list()
-+      .then((items) => setArt(items.flatMap((i) => (i.imageUrl ? [i.imageUrl] : []))))
-+      .catch(() => setArt([]))
++      .then((items) => {
++        cache.art = items.flatMap((i) => (i.imageUrl ? [i.imageUrl] : []))
++        setArt(cache.art)
++      })
++      .catch(() => {})
 +  }, [])
 +
 +  const loadLatest = () =>
 +    void api.mc
 +      .versions()
-+      .then((list) => setLatest(list.find((v) => v.type === 'release')?.id ?? null))
-+      .catch(() => setLatest(null))
++      .then((list) => {
++        cache.latest = list.find((v) => v.type === 'release')?.id
++        setLatest(cache.latest ?? null)
++      })
++      .catch(() => {})
 +
 +  useEffect(loadLatest, [])
 +
-+  const [cape, setCape] = useState<string | null>(null)
++  const [cape, setCape] = useState<string | null>((uuid && cache.cape?.[uuid]) || null)
 +  const [lowRes, setLowRes] = useState(false)
 +  // Arte oficial só entra se for grande o bastante; senão fica o panorama local.
 +  const banner = art[0] && !lowRes ? art[0] : hero
 +
 +  useEffect(() => {
-+    setCape(null)
++    setCape((uuid && cache.cape?.[uuid]) || null)
 +    if (!uuid || account?.type === 'offline') return
 +    let alive = true
 +    api.auth
 +      .fetchCapes(uuid)
 +      .then((list) => {
-+        if (alive) setCape(list.find((c) => c.state === 'ACTIVE')?.dataUrl ?? null)
++        const active = list.find((c) => c.state === 'ACTIVE')?.dataUrl ?? null
++        cache.cape![uuid] = active
++        if (alive) setCape(active)
 +      })
 +      .catch(() => {})
 +    return () => {
@@ -1332,13 +1343,13 @@ index 0000000..0e5d1eb
 +    }
 +  }, [uuid, account?.type])
 +
-+
 +  useEffect(() => {
-+    setSkin(null)
++    setSkin((uuid && cache.skin?.[uuid]) || null)
 +    if (!uuid) return
 +    let alive = true
 +    const load = () =>
 +      void api.auth.fetchSkinTextureUrl(uuid).then((url) => {
++        if (url) cache.skin![uuid] = url
 +        if (alive) setSkin(url)
 +      })
 +    load()
@@ -2773,6 +2784,654 @@ index 583ff67..df99a5f 100644
  
            <Panel title={t.settings.launchBehavior}>
              <div style={{ display: 'grid', gap: 12 }}>
+diff --git a/apps/renderer/src/renderer/src/routes/skins/index.tsx b/apps/renderer/src/renderer/src/routes/skins/index.tsx
+index be1309d..1a1053f 100644
+--- a/apps/renderer/src/renderer/src/routes/skins/index.tsx
++++ b/apps/renderer/src/renderer/src/routes/skins/index.tsx
+@@ -1,8 +1,7 @@
+ ﻿import { createFileRoute } from '@tanstack/react-router'
+-import { useState, useEffect, useRef } from 'react'
++import { useState, useEffect } from 'react'
+ import { api, type SafeAccount } from '@/lib/api'
+ import { SkinViewer3DLazy as SkinViewer3D } from '@/components/ui/SkinViewer3DLazy'
+-import { Button } from '@/components/ui/Button'
+ import { invalidateSkinFaceCache, primeSkinFaceCacheFromSkinUrl } from '@/lib/skin-face'
+ import { useT } from '@/i18n'
+ import { authErrorMessage } from '@/lib/auth-errors'
+@@ -39,9 +38,7 @@ function SkinsPage_() {
+   const [newVariant, setNewVariant] = useState<'classic' | 'slim'>('classic')
+   const [newPath, setNewPath] = useState<string | null>(null)
+   const [newUrl, setNewUrl] = useState<string | null>(null)
+-  const [renaming, setRenaming] = useState<string | null>(null)
+-  const [renameVal, setRenameVal] = useState('')
+-  const nameInputRef = useRef<HTMLInputElement>(null)
++  const [filter, setFilter] = useState<'all' | 'classic' | 'slim'>('all')
+ 
+   async function refresh() {
+     const list = await api.skins.list().catch(() => [])
+@@ -136,526 +133,119 @@ function SkinsPage_() {
+     }
+   }
+ 
++  const shown = skins.filter((s) => filter === 'all' || s.variant === filter)
++  const label = (v: 'classic' | 'slim') => (v === 'slim' ? 'Slim (Alex)' : 'Clássico (Steve)')
++
+   return (
+-    <div style={{ display: 'flex', height: '100%', background: 'var(--bg)', gap: 0 }}>
+-      {/* ── Left panel: skin list ─────────────────────────────────────── */}
+-      <div
+-        style={{
+-          width: 220,
+-          flexShrink: 0,
+-          background: 'var(--surface)',
+-          borderRight: '1px solid var(--border-r)',
+-          display: 'flex',
+-          flexDirection: 'column',
+-          overflow: 'hidden',
+-        }}
+-      >
+-        {/* Header */}
+-        <div style={{ padding: '16px 14px 10px', borderBottom: '1px solid var(--line)' }}>
+-          <div
+-            style={{
+-              fontSize: 13,
+-              fontWeight: 700,
+-              letterSpacing: '.10em',
+-              textTransform: 'uppercase',
+-              color: 'var(--ink)',
+-            }}
+-          >
+-            {t.skins.mySkins}
+-          </div>
++    <div className="nx-skins">
++      <div className="nx-skins-top">
++        <header>
++          <small>MINHAS SKINS</small>
++          <h1>
++            Suas <em>Skins</em>
++          </h1>
++          <p>Gerencie e use suas skins favoritas.</p>
++          <button className="nx-primary" onClick={handleBrowse}>
++            + Adicionar skin
++          </button>
++        </header>
++        <div className="nx-stage">
++          {skinUrl && <SkinViewer3D skinUrl={skinUrl} width={230} height={300} rotate={false} />}
+         </div>
+-
+-        {/* List */}
+-        <div style={{ flex: 1, overflowY: 'auto', padding: '8px 8px' }}>
+-          {skins.map((skin) => (
+-            <SkinListItem
+-              key={skin.id}
+-              skin={skin}
+-              selected={selected?.id === skin.id}
+-              onSelect={() => pick(skin)}
+-              onDelete={() => handleDelete(skin.id)}
+-              renaming={renaming === skin.id}
+-              renameVal={renameVal}
+-              onStartRename={() => {
+-                setRenaming(skin.id)
+-                setRenameVal(skin.name)
+-                setTimeout(() => nameInputRef.current?.focus(), 0)
+-              }}
+-              onRenameChange={setRenameVal}
+-              onRenameCommit={async () => {
+-                if (!renameVal.trim()) {
+-                  setRenaming(null)
+-                  return
+-                }
+-                setSkins((prev) =>
+-                  prev.map((s) => (s.id === skin.id ? { ...s, name: renameVal.trim() } : s))
+-                )
+-                if (selected?.id === skin.id)
+-                  setSelected((s) => (s ? { ...s, name: renameVal.trim() } : s))
+-                setRenaming(null)
+-              }}
+-              nameInputRef={renaming === skin.id ? nameInputRef : undefined}
+-            />
+-          ))}
+-
+-          {skins.length === 0 && (
+-            <div
+-              style={{
+-                padding: '24px 8px',
+-                textAlign: 'center',
+-                color: 'var(--ink-4)',
+-                fontSize: 12,
+-                lineHeight: 1.5,
+-              }}
+-            >
+-              {t.skins.noSkinsYet}
+-            </div>
++        <aside>
++          {selected ? (
++            <>
++              <h2>{selected.name}</h2>
++              <p>{label(selected.variant)}</p>
++              <small>Adicionada em {fmtDate(selected.addedAt)}</small>
++              <button className="nx-primary" onClick={handleApply} disabled={!msAccount || applying}>
++                {applying ? 'Aplicando…' : 'Usar skin'}
++              </button>
++              <button className="nx-secondary" onClick={() => void handleDelete(selected.id)}>
++                Excluir
++              </button>
++              {!msAccount && <small>Entre com uma conta Microsoft para aplicar a skin.</small>}
++            </>
++          ) : (
++            <p>Adicione uma skin para começar.</p>
+           )}
+-        </div>
+-
+-        {/* Add skin button */}
+-        <div style={{ padding: 10, borderTop: '1px solid var(--line)' }}>
+-          <Button variant="primary" onClick={handleBrowse} style={{ width: '100%', height: 36 }}>
+-            <svg
+-              width="14"
+-              height="14"
+-              viewBox="0 0 24 24"
+-              fill="none"
+-              stroke="currentColor"
+-              strokeWidth="2.5"
+-              strokeLinecap="round"
+-            >
+-              <path d="M12 5v14M5 12h14" />
+-            </svg>
+-            {t.skins.addSkin}
+-          </Button>
+-        </div>
++          {msg && <p className={msg.ok ? 'nx-ok' : 'nx-err'}>{msg.text}</p>}
++        </aside>
+       </div>
+ 
+-      {/* ── Main: 3D viewer + info ────────────────────────────────────── */}
+-      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+-        {newPath ? (
+-          /* ── New skin upload panel ── */
+-          <div
+-            style={{
+-              flex: 1,
+-              display: 'flex',
+-              flexDirection: 'column',
+-              alignItems: 'center',
+-              justifyContent: 'center',
+-              gap: 24,
+-              padding: 32,
+-            }}
+-          >
+-            <div
+-              style={{
+-                fontSize: 15,
+-                fontWeight: 700,
+-                letterSpacing: '.10em',
+-                textTransform: 'uppercase',
+-                color: 'var(--ink)',
+-              }}
+-            >
+-              {t.skins.newSkin}
+-            </div>
+-            <div style={{ display: 'flex', gap: 40, alignItems: 'flex-start' }}>
+-              {/* 3D preview */}
+-              <div
+-                style={{
+-                  background: 'var(--surface-2)',
+-                  borderRadius: 'var(--radius-lg)',
+-                  padding: 16,
+-                  border: '1px solid var(--border-r)',
+-                }}
+-              >
+-                <SkinViewer3D skinUrl={newUrl} width={180} height={280} walk rotate />
+-              </div>
+-              {/* Form */}
+-              <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 240 }}>
+-                <div>
+-                  <label
+-                    style={{
+-                      display: 'block',
+-                      fontSize: 11,
+-                      fontWeight: 700,
+-                      letterSpacing: '.12em',
+-                      textTransform: 'uppercase',
+-                      color: 'var(--ink-4)',
+-                      marginBottom: 6,
+-                    }}
+-                  >
+-                    {t.skins.skinName}
+-                  </label>
+-                  <input
+-                    value={newName}
+-                    onChange={(e) => setNewName(e.target.value)}
+-                    style={{
+-                      width: '100%',
+-                      height: 36,
+-                      background: 'var(--bg)',
+-                      border: '1px solid var(--border-r)',
+-                      borderRadius: 'var(--radius-md)',
+-                      color: 'var(--ink)',
+-                      padding: '0 12px',
+-                      outline: 'none',
+-                      fontSize: 14,
+-                    }}
+-                  />
+-                </div>
+-                <div>
+-                  <label
+-                    style={{
+-                      display: 'block',
+-                      fontSize: 11,
+-                      fontWeight: 700,
+-                      letterSpacing: '.12em',
+-                      textTransform: 'uppercase',
+-                      color: 'var(--ink-4)',
+-                      marginBottom: 6,
+-                    }}
+-                  >
+-                    {t.skins.model}
+-                  </label>
+-                  <div style={{ display: 'flex', gap: 8 }}>
+-                    {(['classic', 'slim'] as const).map((v) => (
+-                      <Button
+-                        key={v}
+-                        variant="outline"
+-                        onClick={() => setNewVariant(v)}
+-                        style={{
+-                          flex: 1,
+-                          height: 34,
+-                          fontSize: 13,
+-                          fontWeight: 600,
+-                          borderRadius: 'var(--radius-md)',
+-                          ...(newVariant === v
+-                            ? {
+-                                background: 'var(--accent-tint)',
+-                                color: 'var(--accent)',
+-                                borderColor: 'var(--accent)',
+-                              }
+-                            : { background: 'var(--surface-2)', color: 'var(--ink-3)' }),
+-                        }}
+-                      >
+-                        {v === 'classic' ? t.skins.classic : t.skins.slim}
+-                      </Button>
+-                    ))}
+-                  </div>
+-                </div>
+-                <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+-                  <Button
+-                    variant="primary"
+-                    onClick={handleAdd}
+-                    disabled={!newName.trim() || adding}
+-                    style={{ flex: 1, height: 38 }}
+-                  >
+-                    {adding ? t.skins.saving : t.skins.saveSkin}
+-                  </Button>
+-                  <Button
+-                    variant="secondary"
+-                    onClick={() => {
+-                      setNewPath(null)
+-                      setNewUrl(null)
+-                      setNewName('')
+-                    }}
+-                    style={{ height: 38 }}
+-                  >
+-                    {t.skins.cancel}
+-                  </Button>
+-                </div>
+-              </div>
+-            </div>
+-          </div>
+-        ) : selected ? (
+-          /* ── Selected skin viewer ── */
+-          <div
+-            style={{
+-              flex: 1,
+-              display: 'flex',
+-              flexDirection: 'column',
+-              alignItems: 'center',
+-              justifyContent: 'center',
+-              gap: 0,
+-              padding: '24px 32px',
+-            }}
+-          >
+-            {/* 3D viewer */}
+-            <div
+-              className="skin-viewer-panel"
+-              style={{
+-                background: 'linear-gradient(180deg, var(--surface-2) 0%, var(--bg) 100%)',
+-                borderRadius: 'var(--radius-xl)',
+-                padding: 20,
+-                border: '1px solid var(--border-r)',
+-                marginBottom: 24,
+-              }}
+-            >
+-              <SkinViewer3D skinUrl={skinUrl} width={200} height={320} walk rotate />
+-            </div>
+-
+-            {/* Skin info */}
+-            <div style={{ textAlign: 'center', marginBottom: 20 }}>
+-              <div style={{ fontSize: 20, fontWeight: 700, color: 'var(--ink)', marginBottom: 4 }}>
+-                {selected.name}
+-              </div>
+-              <div style={{ fontSize: 12, color: 'var(--ink-4)' }}>
+-                {selected.variant === 'classic' ? t.skins.classicSteve : t.skins.slimAlex} ·{' '}
+-                {t.skins.addedOn(fmtDate(selected.addedAt))}
+-              </div>
+-            </div>
+-
+-            {/* Actions */}
+-            <div
+-              style={{
+-                display: 'flex',
+-                gap: 10,
+-                flexWrap: 'wrap',
+-                justifyContent: 'center',
+-                maxWidth: 400,
+-              }}
+-            >
+-              {msAccount && (
+-                <Button
+-                  variant="primary"
+-                  onClick={handleApply}
+-                  disabled={applying || msAccount.type !== 'microsoft'}
+-                  style={{
+-                    height: 42,
+-                    padding: '0 24px',
+-                    fontSize: 14,
+-                    boxShadow: msAccount.type === 'microsoft' ? 'var(--shadow-card)' : 'none',
+-                  }}
+-                >
+-                  {applying
+-                    ? t.skins.applying
+-                    : msAccount.type === 'microsoft'
+-                      ? t.skins.useSkinAs(msAccount.username)
+-                      : t.skins.microsoftRequired}
+-                </Button>
+-              )}
+-              <Button
+-                variant="danger"
+-                onClick={() => handleDelete(selected.id)}
+-                style={{ height: 42, padding: '0 18px', fontSize: 13 }}
+-              >
+-                {t.skins.delete}
+-              </Button>
+-            </div>
++      {newPath && (
++        <div className="nx-add">
++          <input value={newName} onChange={(e) => setNewName(e.target.value)} aria-label="Nome da skin" />
++          <select value={newVariant} onChange={(e) => setNewVariant(e.target.value as 'classic' | 'slim')}>
++            <option value="classic">Clássico (Steve)</option>
++            <option value="slim">Slim (Alex)</option>
++          </select>
++          {newUrl && <SkinThumb url={newUrl} slim={newVariant === 'slim'} />}
++          <button className="nx-primary" onClick={handleAdd} disabled={adding || !newName.trim()}>
++            {adding ? 'Salvando…' : 'Salvar'}
++          </button>
++          <button className="nx-secondary" onClick={() => setNewPath(null)}>
++            Cancelar
++          </button>
++        </div>
++      )}
+ 
+-            {msg && (
+-              <div
+-                style={{
+-                  marginTop: 14,
+-                  fontSize: 12,
+-                  color: msg.ok ? 'var(--grass)' : 'var(--lava)',
+-                  textAlign: 'center',
+-                  maxWidth: 360,
+-                }}
+-              >
+-                {msg.text}
+-              </div>
+-            )}
+-          </div>
+-        ) : (
+-          <div
+-            style={{
+-              flex: 1,
+-              display: 'flex',
+-              alignItems: 'center',
+-              justifyContent: 'center',
+-              color: 'var(--ink-4)',
+-              fontSize: 14,
+-            }}
+-          >
+-            {t.skins.selectHint}
++      <div className="nx-skins-head">
++        <strong>Minhas Skins</strong>
++        <hr />
++        <select value={filter} onChange={(e) => setFilter(e.target.value as typeof filter)}>
++          <option value="all">Todas as skins</option>
++          <option value="classic">Clássicas</option>
++          <option value="slim">Slim</option>
++        </select>
++      </div>
++      <div className="nx-skins-grid">
++        {shown.map((skin) => (
++          <div key={skin.id} className="nx-skin" aria-current={selected?.id === skin.id}>
++            <button className="nx-skin-pick" onClick={() => void pick(skin)}>
++              <SavedThumb skin={skin} />
++            </button>
++            <b>{skin.name}</b>
++            <small>{label(skin.variant)}</small>
+           </div>
+-        )}
++        ))}
++        <button className="nx-skin nx-skin-new" onClick={handleBrowse}>
++          <span>+</span>
++          Adicionar skin
++        </button>
+       </div>
+     </div>
+   )
+ }
+ 
+-function SkinListItem({
+-  skin,
+-  selected,
+-  onSelect,
+-  onDelete,
+-  renaming,
+-  renameVal,
+-  onStartRename,
+-  onRenameChange,
+-  onRenameCommit,
+-  nameInputRef,
+-}: {
+-  skin: SavedSkinClient
+-  selected: boolean
+-  onSelect: () => void
+-  onDelete: () => void
+-  renaming: boolean
+-  renameVal: string
+-  onStartRename: () => void
+-  onRenameChange: (v: string) => void
+-  onRenameCommit: () => void
+-  nameInputRef?: React.RefObject<HTMLInputElement | null>
+-}) {
+-  const t = useT()
+-  const [hover, setHover] = useState(false)
+-  const [faceUrl, setFaceUrl] = useState<string | null>(null)
++// Busto 2D montado a partir da textura (evita um contexto 3D por cartão).
++function SkinThumb({ url, slim }: { url: string; slim: boolean }) {
++  const arm = slim ? 3 : 4
++  const part = (x: number, y: number, w: number, h: number, sx: number, sy: number) => (
++    <svg x={x} y={y} width={w} height={h} viewBox={`${sx} ${sy} ${w} ${h}`}>
++      <image href={url} width="64" height="64" preserveAspectRatio="xMinYMin meet" />
++    </svg>
++  )
++  return (
++    <svg className="nx-thumbskin" viewBox="0 0 16 19">
++      {part(4, 8, 8, 12, 20, 20)}
++      {part(4 - arm, 8, arm, 12, 44, 20)}
++      {part(12, 8, arm, 12, 36, 52)}
++      {part(4, 0, 8, 8, 8, 8)}
++      {part(4, 0, 8, 8, 40, 8)}
++    </svg>
++  )
++}
++
++function SavedThumb({ skin }: { skin: SavedSkinClient }) {
++  const [url, setUrl] = useState<string | null>(null)
+ 
+   useEffect(() => {
+     api.skins
+       .getDataUrl(skin.filename)
+-      .then((url) => setFaceUrl(url))
++      .then(setUrl)
+       .catch(() => {})
+   }, [skin.filename])
+ 
+-  return (
+-    <div
+-      onClick={onSelect}
+-      onMouseEnter={() => setHover(true)}
+-      onMouseLeave={() => setHover(false)}
+-      style={{
+-        display: 'flex',
+-        alignItems: 'center',
+-        gap: 10,
+-        padding: '8px 10px',
+-        borderRadius: 'var(--radius-md)',
+-        marginBottom: 2,
+-        background: selected ? 'var(--accent-tint)' : hover ? 'var(--surface-2)' : 'transparent',
+-        border: `1px solid ${selected ? 'var(--accent)' : 'transparent'}`,
+-        cursor: 'pointer',
+-        transition: 'background 100ms',
+-      }}
+-    >
+-      {/* Small face thumbnail */}
+-      {faceUrl ? (
+-        <div
+-          style={{
+-            width: 32,
+-            height: 32,
+-            flexShrink: 0,
+-            backgroundImage: `url(${faceUrl})`,
+-            backgroundSize: '256px 256px',
+-            backgroundPosition: '-32px -32px',
+-            imageRendering: 'pixelated',
+-            borderRadius: 'var(--radius-sm)',
+-          }}
+-        />
+-      ) : (
+-        <div
+-          style={{
+-            width: 32,
+-            height: 32,
+-            flexShrink: 0,
+-            borderRadius: 'var(--radius-sm)',
+-            overflow: 'hidden',
+-            background: 'var(--surface-3)',
+-            border: '1px solid var(--border-r)',
+-            display: 'flex',
+-            alignItems: 'center',
+-            justifyContent: 'center',
+-            color: selected ? 'var(--accent)' : 'var(--ink-4)',
+-            fontSize: 16,
+-          }}
+-        >
+-          {/* shirt/skin icon placeholder */}
+-          <svg
+-            width="18"
+-            height="18"
+-            viewBox="0 0 24 24"
+-            fill="none"
+-            stroke="currentColor"
+-            strokeWidth="2"
+-            strokeLinecap="round"
+-            strokeLinejoin="round"
+-          >
+-            <rect x="8" y="2" width="8" height="6" rx="1" />
+-            <path d="M4 8h16v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8z" />
+-            <path d="M4 8L2 5l4-1M20 8l2-3-4-1" />
+-          </svg>
+-        </div>
+-      )}
+-
+-      {/* Name */}
+-      <div style={{ flex: 1, minWidth: 0 }}>
+-        {renaming ? (
+-          <input
+-            ref={nameInputRef}
+-            value={renameVal}
+-            onChange={(e) => onRenameChange(e.target.value)}
+-            onBlur={onRenameCommit}
+-            onKeyDown={(e) => {
+-              if (e.key === 'Enter') onRenameCommit()
+-              if (e.key === 'Escape') onRenameChange('')
+-            }}
+-            onClick={(e) => e.stopPropagation()}
+-            style={{
+-              width: '100%',
+-              background: 'var(--bg)',
+-              border: '1px solid var(--accent)',
+-              borderRadius: 'var(--radius-sm)',
+-              color: 'var(--ink)',
+-              padding: '2px 6px',
+-              outline: 'none',
+-              fontSize: 13,
+-            }}
+-          />
+-        ) : (
+-          <div
+-            style={{
+-              fontSize: 13,
+-              fontWeight: 500,
+-              color: selected ? 'var(--ink)' : 'var(--ink-2)',
+-              overflow: 'hidden',
+-              textOverflow: 'ellipsis',
+-              whiteSpace: 'nowrap',
+-            }}
+-            onDoubleClick={(e) => {
+-              e.stopPropagation()
+-              onStartRename()
+-            }}
+-          >
+-            {skin.name}
+-          </div>
+-        )}
+-        <div style={{ fontSize: 10, color: 'var(--ink-4)', marginTop: 1 }}>
+-          {skin.variant === 'classic' ? t.skins.classic : t.skins.slim}
+-        </div>
+-      </div>
+-
+-      {/* Delete on hover */}
+-      {hover && !renaming && (
+-        <Button
+-          variant="ghost"
+-          size="icon"
+-          onClick={(e) => {
+-            e.stopPropagation()
+-            onDelete()
+-          }}
+-          style={{
+-            width: 22,
+-            height: 22,
+-            padding: 0,
+-            color: 'var(--ink-4)',
+-            borderRadius: 'var(--radius-sm)',
+-            flexShrink: 0,
+-          }}
+-          onMouseEnter={(e) => (e.currentTarget.style.color = 'var(--lava)')}
+-          onMouseLeave={(e) => (e.currentTarget.style.color = 'var(--ink-4)')}
+-        >
+-          <svg
+-            width="13"
+-            height="13"
+-            viewBox="0 0 24 24"
+-            fill="none"
+-            stroke="currentColor"
+-            strokeWidth="2"
+-            strokeLinecap="round"
+-          >
+-            <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" />
+-          </svg>
+-        </Button>
+-      )}
+-    </div>
+-  )
++  return url ? <SkinThumb url={url} slim={skin.variant === 'slim'} /> : null
+ }
 diff --git a/apps/renderer/src/renderer/src/stores/language.ts b/apps/renderer/src/renderer/src/stores/language.ts
 index 86411c9..ca33741 100644
 --- a/apps/renderer/src/renderer/src/stores/language.ts
@@ -2789,10 +3448,10 @@ index 86411c9..ca33741 100644
  function applyDocumentLanguage(lang: Lang): void {
 diff --git a/apps/renderer/src/renderer/src/styles/nexus.css b/apps/renderer/src/renderer/src/styles/nexus.css
 new file mode 100644
-index 0000000..18dde72
+index 0000000..2c4f053
 --- /dev/null
 +++ b/apps/renderer/src/renderer/src/styles/nexus.css
-@@ -0,0 +1,241 @@
+@@ -0,0 +1,274 @@
 +:root {
 +  --bg: #111111 !important;
 +  --surface: #191919 !important;
@@ -3034,6 +3693,39 @@ index 0000000..18dde72
 +.nx-news .nx-empty p { color: #9ca3af; }
 +.nx-empty .nx-ghost { padding: 6px 14px; font-size: 12px; transition: background 140ms cubic-bezier(.2,.8,.2,1); }
 +.nx-empty .nx-ghost:hover { background: #7c3aed; }
++
++/* página de skins */
++.nx-skins { padding: 28px 32px; display: flex; flex-direction: column; gap: 20px; color: #fff; }
++.nx-skins-top { display: grid; grid-template-columns: minmax(0, 1fr) 260px 240px; align-items: center; gap: 24px; }
++.nx-skins h1 { font-size: 44px; margin: 8px 0; }
++.nx-skins h1 em { font-style: normal; color: #963fff; }
++.nx-skins header > small { border-left: 2px solid #7c3aed; padding-left: 10px; letter-spacing: 1px; color: #9ca3af; }
++.nx-skins p, .nx-skins small { color: #9ca3af; }
++.nx-stage { display: flex; justify-content: center; min-height: 320px; padding: 10px; border-radius: var(--radius-xl); background: radial-gradient(ellipse at 50% 100%, rgba(124,58,237,.28), transparent 65%), #16161c; border: 1px solid #2d2440; }
++.nx-skins aside { display: flex; flex-direction: column; gap: 10px; }
++.nx-skins aside h2, .nx-skins aside p { margin: 0; }
++.nx-primary, .nx-secondary { height: 40px; padding: 0 22px; border-radius: var(--radius-lg); border: 1px solid #2d2d38; color: #fff; font: 600 14px 'Poppins', sans-serif; cursor: pointer; transition: filter 140ms cubic-bezier(.2,.8,.2,1); }
++.nx-primary { background: linear-gradient(135deg, #7625f5, #963fff); border: 0; }
++.nx-secondary { background: #16161c; }
++.nx-primary:hover, .nx-secondary:hover { filter: brightness(1.12); }
++.nx-primary:disabled { opacity: .5; cursor: default; }
++.nx-ok { color: #4ade80 !important; }
++.nx-err { color: #f87171 !important; }
++.nx-add, .nx-skins-head { display: flex; align-items: center; gap: 12px; }
++.nx-add .nx-thumbskin { width: 40px; height: 48px; }
++.nx-skins input, .nx-skins select { background: #16161c; color: #fff; border: 1px solid #2d2d38; border-radius: var(--radius-md); padding: 8px 10px; min-width: 0; }
++.nx-skins-head hr { flex: 1; border: 0; border-top: 1px solid #23232b; }
++.nx-skins-grid { display: grid; grid-template-columns: repeat(auto-fill, 180px); gap: 16px; }
++.nx-skin { position: relative; width: 180px; height: 230px; display: flex; flex-direction: column; padding: 0 12px 10px; border: 1px solid #23232b; border-radius: var(--radius-xl); background: #16161c; transition: border-color 140ms cubic-bezier(.2,.8,.2,1), transform 140ms cubic-bezier(.2,.8,.2,1); }
++.nx-skin:hover { transform: translateY(-2px); border-color: #3a3a46; }
++.nx-skin[aria-current='true'] { border-color: #8b3dff; }
++.nx-skin[aria-current='true']::after { content: '✓'; position: absolute; top: 10px; right: 10px; width: 24px; height: 24px; display: grid; place-items: center; border-radius: var(--radius-max); background: #7c3aed; }
++.nx-skin-pick { flex: 1; min-height: 0; border: 0; background: none; cursor: pointer; display: flex; align-items: flex-end; justify-content: center; }
++.nx-thumbskin { width: 130px; height: 155px; image-rendering: pixelated; }
++.nx-skin b { margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
++.nx-skin-new { align-items: center; justify-content: center; gap: 8px; border-style: dashed; color: #9ca3af; cursor: pointer; }
++.nx-skin-new span { font-size: 36px; }
++@media (max-width: 1000px) { .nx-skins-top { grid-template-columns: 1fr 240px; } .nx-skins header { grid-column: 1 / -1; } }
 diff --git a/apps/tauri/src-tauri/src/links.rs b/apps/tauri/src-tauri/src/links.rs
 index f82ffeb..49189a1 100644
 --- a/apps/tauri/src-tauri/src/links.rs
