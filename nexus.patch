@@ -714,10 +714,10 @@ index bad3488..22c104d 100644
      </div>
    )
 diff --git a/apps/renderer/src/renderer/src/components/layout/Sidebar.tsx b/apps/renderer/src/renderer/src/components/layout/Sidebar.tsx
-index 900b13c..754217a 100644
+index 900b13c..40c588b 100644
 --- a/apps/renderer/src/renderer/src/components/layout/Sidebar.tsx
 +++ b/apps/renderer/src/renderer/src/components/layout/Sidebar.tsx
-@@ -2,27 +2,27 @@ import { Link, useMatchRoute } from '@tanstack/react-router'
+@@ -2,27 +2,28 @@ import { Link, useMatchRoute } from '@tanstack/react-router'
  import { useEffect, useRef, useState, useCallback } from 'react'
  import {
    Add,
@@ -726,6 +726,7 @@ index 900b13c..754217a 100644
 +  Library,
 +  PackageSearch,
 +  Users,
++  CloudUpload,
    Copy,
    Edit,
    Fingerprint,
@@ -753,7 +754,7 @@ index 900b13c..754217a 100644
  import { useT } from '@/i18n'
  import { useThemeStore } from '@/stores/theme'
  import { loadSkinFaceDataUrl, subscribeSkinFaceRefresh } from '@/lib/skin-face'
-@@ -96,190 +96,7 @@ function NavItem({ to, label, icon: Icon, exact, compact }: NavItemProps) {
+@@ -96,190 +97,7 @@ function NavItem({ to, label, icon: Icon, exact, compact }: NavItemProps) {
    )
  }
  
@@ -944,7 +945,7 @@ index 900b13c..754217a 100644
  
  function SkinPopup({ friend, onClose }: { friend: Friend; onClose: () => void }) {
    const [skinUrl, setSkinUrl] = useState<string | null>(null)
-@@ -349,7 +166,7 @@ function SkinPopup({ friend, onClose }: { friend: Friend; onClose: () => void })
+@@ -349,7 +167,7 @@ function SkinPopup({ friend, onClose }: { friend: Friend; onClose: () => void })
    )
  }
  
@@ -953,7 +954,7 @@ index 900b13c..754217a 100644
    const t = useT()
    const [friends, setFriends] = useState<Friend[]>([])
    const [adding, setAdding] = useState(false)
-@@ -1004,81 +821,13 @@ function ActionBtn({
+@@ -1004,81 +822,13 @@ function ActionBtn({
    )
  }
  
@@ -1037,7 +1038,7 @@ index 900b13c..754217a 100644
  
    // Remember the last expanded width so the collapse toggle restores the user's
    // chosen Default/Wide size (kept in sync with the Settings → sidebar control)
-@@ -1087,19 +836,16 @@ export function Sidebar() {
+@@ -1087,19 +837,17 @@ export function Sidebar() {
    useEffect(() => {
      if (!compact) lastExpanded.current = sidebarWidth
    }, [compact, sidebarWidth])
@@ -1053,13 +1054,15 @@ index 900b13c..754217a 100644
 +    { to: '/skins', label: 'Personagem', icon: Users, exact: false },
      { to: '/browse/', label: t.nav.browse, icon: PackageSearch, exact: false },
 -    { to: '/news/', label: t.nav.news, icon: Newspaper, exact: false },
-     { to: '/modpacks/', label: t.nav.content, icon: PackageOpen, exact: false },
+-    { to: '/modpacks/', label: t.nav.content, icon: PackageOpen, exact: false },
++    { to: '/sync/', label: 'Modpacks', icon: CloudUpload, exact: false },
++    { to: '/modpacks/', label: 'Explorar conteúdo', icon: PackageOpen, exact: false },
      { to: '/creator/', label: t.nav.creator, icon: MagicWand, exact: false },
 -    { to: '/skins', label: t.skins.navLabel, icon: Shirt, exact: false },
    ]
  
    return (
-@@ -1132,7 +878,7 @@ export function Sidebar() {
+@@ -1132,7 +880,7 @@ export function Sidebar() {
              marginBottom: 8,
            }}
          >
@@ -1068,7 +1071,7 @@ index 900b13c..754217a 100644
          </div>
        ) : (
          <div
-@@ -1145,7 +891,7 @@ export function Sidebar() {
+@@ -1145,7 +893,7 @@ export function Sidebar() {
              marginBottom: 8,
            }}
          >
@@ -1077,7 +1080,7 @@ index 900b13c..754217a 100644
            <span
              style={{
                fontSize: 16,
-@@ -1160,30 +906,6 @@ export function Sidebar() {
+@@ -1160,30 +908,6 @@ export function Sidebar() {
          </div>
        )}
  
@@ -1108,7 +1111,7 @@ index 900b13c..754217a 100644
        {/* Nav */}
        {!compact && (
          <div
-@@ -1277,13 +999,6 @@ export function Sidebar() {
+@@ -1277,13 +1001,6 @@ export function Sidebar() {
            </div>
            {!compact && <span>{t.nav.discord}</span>}
          </button>
@@ -1337,10 +1340,11 @@ index 18599b9..6a5bc5e 100644
      </div>
 diff --git a/apps/renderer/src/renderer/src/components/library/NexusOverview.tsx b/apps/renderer/src/renderer/src/components/library/NexusOverview.tsx
 new file mode 100644
-index 0000000..ce846f6
+index 0000000..7da6f02
 --- /dev/null
 +++ b/apps/renderer/src/renderer/src/components/library/NexusOverview.tsx
-@@ -0,0 +1,257 @@
+@@ -0,0 +1,251 @@
++import { loadCapes } from '@/lib/capes'
 +import { useEffect, useState } from 'react'
 +import { Link } from '@tanstack/react-router'
 +import type { Instance } from '@refract/core'
@@ -1425,16 +1429,12 @@ index 0000000..ce846f6
 +  useEffect(loadLatest, [])
 +
 +  const [cape, setCape] = useState<string | null>((uuid && cache.cape?.[uuid]) || null)
-+  const [lowRes, setLowRes] = useState(false)
-+  // Arte oficial só entra se for grande o bastante; senão fica o panorama local.
-+  const banner = art[0] && !lowRes ? art[0] : hero
 +
 +  useEffect(() => {
 +    setCape((uuid && cache.cape?.[uuid]) || null)
 +    if (!uuid || account?.type === 'offline') return
 +    let alive = true
-+    api.auth
-+      .fetchCapes(uuid)
++    loadCapes(uuid)
 +      .then((list) => {
 +        const active = list.find((c) => c.state === 'ACTIVE')?.dataUrl ?? null
 +        cache.cape![uuid] = active
@@ -1491,11 +1491,8 @@ index 0000000..ce846f6
 +        <section className="nx-hero">
 +          <img
 +            className="nx-art"
-+            src={banner}
++            src={hero}
 +            alt=""
-+            onLoad={(e) => {
-+              if (banner !== hero && e.currentTarget.naturalWidth < 1600) setLowRes(true)
-+            }}
 +          />
 +          <div className="nx-shade" />
 +          <h1>Minecraft {latest ?? '…'}</h1>
@@ -1598,6 +1595,15 @@ index 0000000..ce846f6
 +    </>
 +  )
 +}
+diff --git a/apps/renderer/src/renderer/src/components/ui/Icon.tsx b/apps/renderer/src/renderer/src/components/ui/Icon.tsx
+index 4731053..a6a4907 100644
+--- a/apps/renderer/src/renderer/src/components/ui/Icon.tsx
++++ b/apps/renderer/src/renderer/src/components/ui/Icon.tsx
+@@ -77,3 +77,4 @@ export const UserAdd = createIcon('UserAdd', UserAdd01Icon)
+ export const Users = createIcon('Users', UserMultipleIcon)
+ export const UserRemove = createIcon('UserRemove', UserRemove01Icon)
+ export const X = createIcon('X', Cancel01Icon)
++export const CloudUpload = createIcon('CloudUpload', CloudUploadIcon)
 diff --git a/apps/renderer/src/renderer/src/components/ui/SkinViewer3D.tsx b/apps/renderer/src/renderer/src/components/ui/SkinViewer3D.tsx
 index ac676f2..5795c02 100644
 --- a/apps/renderer/src/renderer/src/components/ui/SkinViewer3D.tsx
@@ -1654,6 +1660,49 @@ index f053e7b..e684295 100644
    width?: number
    height?: number
    walk?: boolean
+diff --git a/apps/renderer/src/renderer/src/lib/capes.ts b/apps/renderer/src/renderer/src/lib/capes.ts
+new file mode 100644
+index 0000000..3e4669e
+--- /dev/null
++++ b/apps/renderer/src/renderer/src/lib/capes.ts
+@@ -0,0 +1,37 @@
++import { api } from '@/lib/api'
++
++type Capes = Awaited<ReturnType<typeof api.auth.fetchCapes>>
++
++const cache = new Map<string, Capes>()
++const pending = new Map<string, Promise<Capes>>()
++
++export const cachedCapes = (uuid: string) => cache.get(uuid)
++export const storeCapes = (uuid: string, capes: Capes) => void cache.set(uuid, capes)
++
++async function request(uuid: string) {
++  for (let attempt = 0; ; attempt++) {
++    try {
++      return await api.auth.fetchCapes(uuid)
++    } catch (e) {
++      if (attempt === 2) throw e
++      await new Promise((done) => setTimeout(done, 1500 * (attempt + 1)))
++    }
++  }
++}
++
++// Um pedido por conta: telas diferentes dividem o mesmo resultado.
++export function loadCapes(uuid: string): Promise<Capes> {
++  const saved = cache.get(uuid)
++  if (saved) return Promise.resolve(saved)
++  let job = pending.get(uuid)
++  if (!job) {
++    job = request(uuid)
++      .then((list) => {
++        cache.set(uuid, list)
++        return list
++      })
++      .finally(() => pending.delete(uuid))
++    pending.set(uuid, job)
++  }
++  return job
++}
 diff --git a/apps/renderer/src/renderer/src/lib/theme-engine.ts b/apps/renderer/src/renderer/src/lib/theme-engine.ts
 index 5304d81..c048e5e 100644
 --- a/apps/renderer/src/renderer/src/lib/theme-engine.ts
@@ -1724,18 +1773,21 @@ index 48a1297..3b6096b 100644
  installRendererErrorLogging()
  useThemeStore.getState().initialize()
 diff --git a/apps/renderer/src/renderer/src/routeTree.gen.ts b/apps/renderer/src/renderer/src/routeTree.gen.ts
-index 3870d8b..7384388 100644
+index 3870d8b..27f4b0e 100644
 --- a/apps/renderer/src/renderer/src/routeTree.gen.ts
 +++ b/apps/renderer/src/renderer/src/routeTree.gen.ts
-@@ -14,7 +14,6 @@ import { Route as AccountIndexRouteImport } from './routes/account/index'
+@@ -14,9 +14,9 @@ import { Route as AccountIndexRouteImport } from './routes/account/index'
  import { Route as BrowseIndexRouteImport } from './routes/browse/index'
  import { Route as CreatorIndexRouteImport } from './routes/creator/index'
  import { Route as ModpacksIndexRouteImport } from './routes/modpacks/index'
 -import { Route as NewsIndexRouteImport } from './routes/news/index'
  import { Route as SettingsIndexRouteImport } from './routes/settings/index'
  import { Route as SkinsIndexRouteImport } from './routes/skins/index'
++import { Route as SyncIndexRouteImport } from './routes/sync/index'
  
-@@ -43,11 +42,6 @@ const ModpacksIndexRoute = ModpacksIndexRouteImport.update({
+ const IndexRoute = IndexRouteImport.update({
+   id: '/',
+@@ -43,11 +43,6 @@ const ModpacksIndexRoute = ModpacksIndexRouteImport.update({
    path: '/modpacks/',
    getParentRoute: () => rootRouteImport,
  } as any)
@@ -1747,63 +1799,96 @@ index 3870d8b..7384388 100644
  const SettingsIndexRoute = SettingsIndexRouteImport.update({
    id: '/settings/',
    path: '/settings/',
-@@ -65,7 +59,6 @@ export interface FileRoutesByFullPath {
+@@ -58,6 +53,11 @@ const SkinsIndexRoute = SkinsIndexRouteImport.update({
+   path: '/skins/',
+   getParentRoute: () => rootRouteImport,
+ } as any)
++const SyncIndexRoute = SyncIndexRouteImport.update({
++  id: '/sync/',
++  path: '/sync/',
++  getParentRoute: () => rootRouteImport,
++} as any)
+ 
+ export interface FileRoutesByFullPath {
+   '/': typeof IndexRoute
+@@ -65,9 +65,9 @@ export interface FileRoutesByFullPath {
    '/browse/': typeof BrowseIndexRoute
    '/creator/': typeof CreatorIndexRoute
    '/modpacks/': typeof ModpacksIndexRoute
 -  '/news/': typeof NewsIndexRoute
    '/settings/': typeof SettingsIndexRoute
    '/skins/': typeof SkinsIndexRoute
++  '/sync/': typeof SyncIndexRoute
  }
-@@ -75,7 +68,6 @@ export interface FileRoutesByTo {
+ export interface FileRoutesByTo {
+   '/': typeof IndexRoute
+@@ -75,9 +75,9 @@ export interface FileRoutesByTo {
    '/browse': typeof BrowseIndexRoute
    '/creator': typeof CreatorIndexRoute
    '/modpacks': typeof ModpacksIndexRoute
 -  '/news': typeof NewsIndexRoute
    '/settings': typeof SettingsIndexRoute
    '/skins': typeof SkinsIndexRoute
++  '/sync': typeof SyncIndexRoute
  }
-@@ -86,7 +78,6 @@ export interface FileRoutesById {
+ export interface FileRoutesById {
+   __root__: typeof rootRouteImport
+@@ -86,9 +86,9 @@ export interface FileRoutesById {
    '/browse/': typeof BrowseIndexRoute
    '/creator/': typeof CreatorIndexRoute
    '/modpacks/': typeof ModpacksIndexRoute
 -  '/news/': typeof NewsIndexRoute
    '/settings/': typeof SettingsIndexRoute
    '/skins/': typeof SkinsIndexRoute
++  '/sync/': typeof SyncIndexRoute
  }
-@@ -98,7 +89,6 @@ export interface FileRouteTypes {
+ export interface FileRouteTypes {
+   fileRoutesByFullPath: FileRoutesByFullPath
+@@ -98,9 +98,9 @@ export interface FileRouteTypes {
      | '/browse/'
      | '/creator/'
      | '/modpacks/'
 -    | '/news/'
      | '/settings/'
      | '/skins/'
++    | '/sync/'
    fileRoutesByTo: FileRoutesByTo
-@@ -108,7 +98,6 @@ export interface FileRouteTypes {
+   to:
+     | '/'
+@@ -108,9 +108,9 @@ export interface FileRouteTypes {
      | '/browse'
      | '/creator'
      | '/modpacks'
 -    | '/news'
      | '/settings'
      | '/skins'
++    | '/sync'
    id:
-@@ -118,7 +107,6 @@ export interface FileRouteTypes {
+     | '__root__'
+     | '/'
+@@ -118,9 +118,9 @@ export interface FileRouteTypes {
      | '/browse/'
      | '/creator/'
      | '/modpacks/'
 -    | '/news/'
      | '/settings/'
      | '/skins/'
++    | '/sync/'
    fileRoutesById: FileRoutesById
-@@ -129,7 +117,6 @@ export interface RootRouteChildren {
+ }
+ export interface RootRouteChildren {
+@@ -129,9 +129,9 @@ export interface RootRouteChildren {
    BrowseIndexRoute: typeof BrowseIndexRoute
    CreatorIndexRoute: typeof CreatorIndexRoute
    ModpacksIndexRoute: typeof ModpacksIndexRoute
 -  NewsIndexRoute: typeof NewsIndexRoute
    SettingsIndexRoute: typeof SettingsIndexRoute
    SkinsIndexRoute: typeof SkinsIndexRoute
++  SyncIndexRoute: typeof SyncIndexRoute
  }
-@@ -171,13 +158,6 @@ declare module '@tanstack/react-router' {
+ 
+ declare module '@tanstack/react-router' {
+@@ -171,13 +171,6 @@ declare module '@tanstack/react-router' {
        preLoaderRoute: typeof ModpacksIndexRouteImport
        parentRoute: typeof rootRouteImport
      }
@@ -1817,14 +1902,31 @@ index 3870d8b..7384388 100644
      '/settings/': {
        id: '/settings/'
        path: '/settings'
-@@ -201,7 +181,6 @@ const rootRouteChildren: RootRouteChildren = {
+@@ -192,6 +185,13 @@ declare module '@tanstack/react-router' {
+       preLoaderRoute: typeof SkinsIndexRouteImport
+       parentRoute: typeof rootRouteImport
+     }
++    '/sync/': {
++      id: '/sync/'
++      path: '/sync'
++      fullPath: '/sync/'
++      preLoaderRoute: typeof SyncIndexRouteImport
++      parentRoute: typeof rootRouteImport
++    }
+   }
+ }
+ 
+@@ -201,9 +201,9 @@ const rootRouteChildren: RootRouteChildren = {
    BrowseIndexRoute: BrowseIndexRoute,
    CreatorIndexRoute: CreatorIndexRoute,
    ModpacksIndexRoute: ModpacksIndexRoute,
 -  NewsIndexRoute: NewsIndexRoute,
    SettingsIndexRoute: SettingsIndexRoute,
    SkinsIndexRoute: SkinsIndexRoute,
++  SyncIndexRoute: SyncIndexRoute,
  }
+ export const routeTree = rootRouteImport
+   ._addFileChildren(rootRouteChildren)
 diff --git a/apps/renderer/src/renderer/src/routes/index.tsx b/apps/renderer/src/renderer/src/routes/index.tsx
 index 768da38..be89b07 100644
 --- a/apps/renderer/src/renderer/src/routes/index.tsx
@@ -3265,12 +3367,14 @@ index 583ff67..df99a5f 100644
            <Panel title={t.settings.launchBehavior}>
              <div style={{ display: 'grid', gap: 12 }}>
 diff --git a/apps/renderer/src/renderer/src/routes/skins/index.tsx b/apps/renderer/src/renderer/src/routes/skins/index.tsx
-index be1309d..328e937 100644
+index be1309d..fecb0f3 100644
 --- a/apps/renderer/src/renderer/src/routes/skins/index.tsx
 +++ b/apps/renderer/src/renderer/src/routes/skins/index.tsx
-@@ -1,8 +1,7 @@
- ﻿import { createFileRoute } from '@tanstack/react-router'
+@@ -1,8 +1,8 @@
+-﻿import { createFileRoute } from '@tanstack/react-router'
 -import { useState, useEffect, useRef } from 'react'
++import { cachedCapes, loadCapes, storeCapes } from '@/lib/capes'
++import { createFileRoute } from '@tanstack/react-router'
 +import { useState, useEffect } from 'react'
  import { api, type SafeAccount } from '@/lib/api'
  import { SkinViewer3DLazy as SkinViewer3D } from '@/components/ui/SkinViewer3DLazy'
@@ -3278,7 +3382,7 @@ index be1309d..328e937 100644
  import { invalidateSkinFaceCache, primeSkinFaceCacheFromSkinUrl } from '@/lib/skin-face'
  import { useT } from '@/i18n'
  import { authErrorMessage } from '@/lib/auth-errors'
-@@ -18,7 +17,7 @@ export interface SavedSkinClient {
+@@ -18,7 +18,7 @@ export interface SavedSkinClient {
  }
  
  function fmtDate(iso: string) {
@@ -3287,7 +3391,7 @@ index be1309d..328e937 100644
  }
  
  export default function SkinsPage() {
-@@ -39,9 +38,7 @@ function SkinsPage_() {
+@@ -39,9 +39,7 @@ function SkinsPage_() {
    const [newVariant, setNewVariant] = useState<'classic' | 'slim'>('classic')
    const [newPath, setNewPath] = useState<string | null>(null)
    const [newUrl, setNewUrl] = useState<string | null>(null)
@@ -3298,21 +3402,21 @@ index be1309d..328e937 100644
  
    async function refresh() {
      const list = await api.skins.list().catch(() => [])
-@@ -119,6 +116,43 @@ function SkinsPage_() {
+@@ -119,6 +117,45 @@ function SkinsPage_() {
      accounts.find((a) => a.type === 'microsoft') ??
      (activeAccount?.type === 'microsoft' ? activeAccount : null)
  
 +  const msUuid = msAccount?.uuid
-+  const [capes, setCapes] = useState<Awaited<ReturnType<typeof api.auth.fetchCapes>>>([])
++  const [capes, setCapes] = useState(() => (msUuid && cachedCapes(msUuid)) || [])
++  const [capeTry, setCapeTry] = useState(0)
 +  const [capeState, setCapeState] = useState<'loading' | 'ready' | 'saving' | 'error'>('loading')
 +  const activeCape = capes.find((c) => c.state === 'ACTIVE')
 +
 +  useEffect(() => {
 +    if (!msUuid) return
 +    let alive = true
-+    setCapeState('loading')
-+    api.auth
-+      .fetchCapes(msUuid)
++    setCapeState(cachedCapes(msUuid) ? 'ready' : 'loading')
++    loadCapes(msUuid)
 +      .then((list) => {
 +        if (!alive) return
 +        setCapes(list)
@@ -3322,7 +3426,7 @@ index be1309d..328e937 100644
 +    return () => {
 +      alive = false
 +    }
-+  }, [msUuid])
++  }, [msUuid, capeTry])
 +
 +  async function chooseCape(id: string | null) {
 +    if (!msUuid || capeState !== 'ready' || (activeCape?.id ?? null) === id) return
@@ -3330,7 +3434,9 @@ index be1309d..328e937 100644
 +    setMsg(null)
 +    try {
 +      await api.auth.setCape(msUuid, id)
-+      setCapes((prev) => prev.map((c) => ({ ...c, state: c.id === id ? 'ACTIVE' : 'INACTIVE' })))
++      const next = capes.map((c) => ({ ...c, state: c.id === id ? 'ACTIVE' : 'INACTIVE' }))
++      storeCapes(msUuid, next)
++      setCapes(next)
 +      setMsg({ ok: true, text: id ? 'Capa aplicada.' : 'Capa removida.' })
 +    } catch (e) {
 +      setMsg({ ok: false, text: authErrorMessage(e, t.authErrors, t.home.unknownError) })
@@ -3342,7 +3448,7 @@ index be1309d..328e937 100644
    async function handleApply() {
      if (!selected || !msAccount) return
      setApplying(true)
-@@ -136,526 +170,169 @@ function SkinsPage_() {
+@@ -136,526 +173,174 @@ function SkinsPage_() {
      }
    }
  
@@ -3747,7 +3853,12 @@ index be1309d..328e937 100644
 +      ) : capeState === 'loading' ? (
 +        <p>Carregando capas…</p>
 +      ) : capeState === 'error' ? (
-+        <p className="nx-err">Não foi possível carregar as capas. Abra esta página de novo.</p>
++        <p className="nx-err">
++          Não foi possível carregar as capas.{' '}
++          <button className="nx-secondary" onClick={() => setCapeTry((n) => n + 1)}>
++            Tentar novamente
++          </button>
++        </p>
 +      ) : (
 +        <div className="nx-capes">
 +          <div className="nx-cape-preview">
@@ -4013,6 +4124,75 @@ index be1309d..328e937 100644
 -  )
 +  return url ? <SkinThumb url={url} slim={skin.variant === 'slim'} /> : null
  }
+diff --git a/apps/renderer/src/renderer/src/routes/sync/index.tsx b/apps/renderer/src/renderer/src/routes/sync/index.tsx
+new file mode 100644
+index 0000000..799e658
+--- /dev/null
++++ b/apps/renderer/src/renderer/src/routes/sync/index.tsx
+@@ -0,0 +1,63 @@
++import { createFileRoute, Link } from '@tanstack/react-router'
++
++import { useInstances } from '@/hooks/use-instances'
++import { api } from '@/lib/api'
++
++export const Route = createFileRoute('/sync/')({ component: SyncPage })
++
++function SyncPage() {
++  const { data: instances = [], isLoading, isFetching, isError, refetch } = useInstances()
++  const packs = instances.filter((i) => i.modLoader)
++  const [main, ...others] = packs
++
++  const card = (pack: (typeof packs)[number], featured = false) => (
++    <article key={pack.id} className={featured ? 'nx-pack nx-pack-main' : 'nx-pack'}>
++      <div className="nx-pack-cover">{pack.name.slice(0, 1).toUpperCase()}</div>
++      <div>
++        <h3>{pack.name}</h3>
++        <p>
++          Minecraft {pack.minecraftVersion} • {pack.modLoader}
++        </p>
++        <small>Sincronização não configurada</small>
++      </div>
++      <Link to="/" className="nx-secondary">
++        Ver na biblioteca
++      </Link>
++      <button className="nx-secondary" onClick={() => void api.instance.openFolder(pack.id)}>
++        Abrir pasta
++      </button>
++    </article>
++  )
++
++  return (
++    <div className="nx-packs">
++      <header className="nx-lib-head">
++        <div>
++          <small>MODPACKS</small>
++          <h1>Modpacks</h1>
++          <p>Gerencie e sincronize modpacks do seu servidor ou amigos.</p>
++        </div>
++        <button onClick={() => void refetch()} disabled={isFetching}>
++          {isFetching ? 'Atualizando…' : 'Atualizar lista'}
++        </button>
++      </header>
++      <p className="nx-note">
++        A publicação e a atualização pelo Google Drive ainda não estão disponíveis. Por enquanto,
++        esta página lista suas instâncias com mods.
++      </p>
++      {isLoading ? (
++        <p>Carregando…</p>
++      ) : isError ? (
++        <p className="nx-err">Não foi possível ler as instâncias. Clique em “Atualizar lista”.</p>
++      ) : !main ? (
++        <p className="nx-note">Nenhum modpack instalado.</p>
++      ) : (
++        <>
++          {card(main, true)}
++          {others.length > 0 && <h2>Seus Modpacks</h2>}
++          {others.map((p) => card(p))}
++        </>
++      )}
++    </div>
++  )
++}
 diff --git a/apps/renderer/src/renderer/src/stores/language.ts b/apps/renderer/src/renderer/src/stores/language.ts
 index 86411c9..ca33741 100644
 --- a/apps/renderer/src/renderer/src/stores/language.ts
@@ -4029,10 +4209,10 @@ index 86411c9..ca33741 100644
  function applyDocumentLanguage(lang: Lang): void {
 diff --git a/apps/renderer/src/renderer/src/styles/nexus.css b/apps/renderer/src/renderer/src/styles/nexus.css
 new file mode 100644
-index 0000000..0824413
+index 0000000..9741818
 --- /dev/null
 +++ b/apps/renderer/src/renderer/src/styles/nexus.css
-@@ -0,0 +1,308 @@
+@@ -0,0 +1,320 @@
 +:root {
 +  --bg: #111111 !important;
 +  --surface: #191919 !important;
@@ -4341,6 +4521,18 @@ index 0000000..0824413
 +.nx-actions > button:first-child:not(.nx-more-row *) { background: #ededed; color: #0b0b0b; border: 0; }
 +.nx-more-row > button { flex: 1; background: #141414 !important; color: #fff !important; border: 1px solid #2a2a2a !important; }
 +.nx-library [data-nx-panels] { display: none !important; }
++
++/* página Modpacks */
++.nx-packs { padding: 28px 32px; display: flex; flex-direction: column; gap: 12px; color: #fff; }
++.nx-note { margin: 0; color: #9c9c9c; }
++.nx-pack { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 12px; border: 1px solid #262626; border-radius: var(--radius-xl); background: #141414; }
++.nx-pack > div:nth-child(2) { flex: 1; min-width: 180px; }
++.nx-pack h3, .nx-pack p { margin: 0 0 4px; }
++.nx-pack p, .nx-pack small { color: #9c9c9c; }
++.nx-pack-cover { display: grid; place-items: center; width: 140px; height: 80px; border-radius: var(--radius-lg); background: linear-gradient(135deg, #3a3a3a, #1c1c1c); font-size: 30px; font-weight: 700; }
++.nx-pack-main { padding: 20px; }
++.nx-pack-main .nx-pack-cover { width: 220px; height: 150px; }
++.nx-packs a.nx-secondary { display: inline-flex; align-items: center; text-decoration: none; }
 diff --git a/apps/tauri/src-tauri/tauri.nexus.conf.json b/apps/tauri/src-tauri/tauri.nexus.conf.json
 new file mode 100644
 index 0000000..1e411ed
@@ -4356,10 +4548,10 @@ index 0000000..1e411ed
 +}
 diff --git a/locales/pt-BR.json b/locales/pt-BR.json
 new file mode 100644
-index 0000000..42371f9
+index 0000000..1fc0a86
 --- /dev/null
 +++ b/locales/pt-BR.json
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,124 @@
 +{
 +  "nav": {
 +    "header": "Navegar",
@@ -4425,6 +4617,62 @@ index 0000000..42371f9
 +  "statusbar": {
 +    "online": "Online",
 +    "offline": "Offline"
++  },
++  "content": {
++    "title": "Explorar conteúdo",
++    "subtitle": "Encontre modpacks, pacotes de recursos, shaders e data packs no Modrinth, CurseForge e FTB.",
++    "tabResourcepack": "Recursos",
++    "sortDownloads": "Mais baixados",
++    "sortFollows": "Mais seguidos",
++    "sortNewest": "Mais novos",
++    "sortUpdated": "Atualizados recentemente",
++    "sortRelevance": "Relevância",
++    "found": "{{n}} {{label}} encontrados",
++    "searching": "Buscando…",
++    "noContent": "Nenhum resultado para {{label}}. Tente outra busca ou filtro.",
++    "loading": "Carregando…",
++    "install": "INSTALAR",
++    "add": "ADICIONAR",
++    "installAsInstance": "INSTALAR COMO INSTÂNCIA",
++    "addToInstance": "ADICIONAR À INSTÂNCIA",
++    "installingModpack": "INSTALANDO MODPACK",
++    "createInstance": "CRIAR INSTÂNCIA",
++    "instanceName": "NOME DA INSTÂNCIA",
++    "version": "VERSÃO",
++    "loadingVersions": "Carregando versões…",
++    "pickInstance": "Escolha uma instância",
++    "pickVersion": "Escolha uma versão",
++    "installingTo": "Instalando em \"{{name}}\"",
++    "selectInstance": "1. Selecione a instância",
++    "selectVersion": "2. Selecione a versão",
++    "datapackNote": "Os data packs vão para a pasta da instância. Mova-os para a pasta datapacks/ de um mundo.",
++    "allLoaders": "Todos",
++    "allVersions": "Todas as versões",
++    "noInstances": "Nenhuma instância ainda.",
++    "noVersions": "Nenhuma versão encontrada.",
++    "addLabel": "ADICIONAR {{label}}",
++    "searchPlaceholder": "Buscar {{label}}…",
++    "cancel": "Cancelar",
++    "installModpackTitle": "INSTALAR MODPACK",
++    "cfModpacksFound": "{{n}} modpacks encontrados no CurseForge",
++    "cfNoModpacks": "Nenhum modpack encontrado no CurseForge.",
++    "instancePrefix": "instância:",
++    "checkAgainst": "Comparar com uma instância…",
++    "noneShowAll": "Nenhuma (mostrar tudo)",
++    "installed": "Instalado",
++    "update": "Atualizar",
++    "description": "Descrição",
++    "noVersionsFound": "Nenhuma versão encontrada.",
++    "alreadyDownloadedHint": "Já baixado",
++    "unknownError": "Erro desconhecido",
++    "unknown": "Desconhecido",
++    "searchFailed": "A busca falhou",
++    "installFailed": "A instalação falhou",
++    "starting": "Iniciando…",
++    "categories": "Categorias",
++    "created": "Criado",
++    "downloadsWord": "downloads",
++    "followersWord": "seguidores",
++    "universal": "universal"
 +  }
 +}
-\ No newline at end of file
