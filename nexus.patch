@@ -1151,10 +1151,10 @@ index 3bbfe92..562b371 100644
        {update?.phase === 'available' && laterVersion !== update.version && (
 diff --git a/apps/renderer/src/renderer/src/components/library/NexusOverview.tsx b/apps/renderer/src/renderer/src/components/library/NexusOverview.tsx
 new file mode 100644
-index 0000000..da2771f
+index 0000000..f6b8215
 --- /dev/null
 +++ b/apps/renderer/src/renderer/src/components/library/NexusOverview.tsx
-@@ -0,0 +1,252 @@
+@@ -0,0 +1,267 @@
 +import { useEffect, useState } from 'react'
 +import { Link } from '@tanstack/react-router'
 +import type { Instance } from '@refract/core'
@@ -1169,6 +1169,19 @@ index 0000000..da2771f
 +import { subscribeSkinFaceRefresh } from '@/lib/skin-face'
 +
 +type Account = Awaited<ReturnType<typeof api.auth.active>>
++
++const PHRASES = [
++  'Novas aventuras, biomas e mobs esperam por você.',
++  'Explore cavernas profundas e construa seu império.',
++  'A atualização mais recente com recursos inéditos.',
++  'Descubra o que há de novo nesta versão.',
++]
++
++// A mesma versão mostra sempre a mesma frase; uma versão nova pode trocar.
++function phraseFor(version: string | null) {
++  const sum = [...(version ?? '')].reduce((total, ch) => total + ch.charCodeAt(0), 0)
++  return PHRASES[sum % PHRASES.length]
++}
 +
 +export function NexusOverview({
 +  instances,
@@ -1300,7 +1313,7 @@ index 0000000..da2771f
 +          <div className="nx-shade" />
 +          <h1>Minecraft {latest ?? '…'}</h1>
 +          <span className="nx-tag">Versão mais recente</span>
-+          <p>Sempre a última versão oficial do jogo. Atualizado automaticamente.</p>
++          <p className="nx-tagline">{phraseFor(latest)}</p>
 +          <button
 +            className="nx-launch nx-play"
 +            onClick={() => void playLatest()}
@@ -1329,18 +1342,20 @@ index 0000000..da2771f
 +        </section>
 +        <aside className="nx-profile">
 +          <div className="nx-cape">
-+            {cape && (
-+              <svg viewBox="1 1 10 16" preserveAspectRatio="xMidYMid slice" aria-label="Capa">
-+                <image href={cape} width="64" height="32" />
-+              </svg>
-+            )}
-+          </div>
-+          <div className="nx-model">
-+            {skin ? (
-+              <SkinViewer3DLazy skinUrl={skin} width={110} height={130} walk={false} rotate={false} />
-+            ) : (
-+              <div className="nx-dummy" />
-+            )}
++            <div className="nx-cape-art">
++              {cape && (
++                <svg viewBox="1 1 10 16" preserveAspectRatio="xMidYMid slice" aria-label="Capa">
++                  <image href={cape} width="64" height="32" />
++                </svg>
++              )}
++            </div>
++            <div className="nx-model">
++              {skin ? (
++                <SkinViewer3DLazy skinUrl={skin} width={110} height={115} walk={false} rotate={false} />
++              ) : (
++                <div className="nx-dummy" />
++              )}
++            </div>
 +          </div>
 +          <strong>{account?.username ?? 'Visitante'}</strong>
 +          {account?.type === 'offline' && <small>Perfil offline</small>}
@@ -2663,10 +2678,10 @@ index 86411c9..ca33741 100644
  function applyDocumentLanguage(lang: Lang): void {
 diff --git a/apps/renderer/src/renderer/src/styles/nexus.css b/apps/renderer/src/renderer/src/styles/nexus.css
 new file mode 100644
-index 0000000..f965b2b
+index 0000000..621e721
 --- /dev/null
 +++ b/apps/renderer/src/renderer/src/styles/nexus.css
-@@ -0,0 +1,236 @@
+@@ -0,0 +1,251 @@
 +:root {
 +  --bg: #111111 !important;
 +  --surface: #191919 !important;
@@ -2903,6 +2918,21 @@ index 0000000..f965b2b
 +.nx-news .nx-empty p { color: #9ca3af; }
 +.nx-empty .nx-ghost { padding: 6px 14px; font-size: 12px; transition: background 140ms ease-out; }
 +.nx-empty .nx-ghost:hover { background: #7c3aed; }
++
++/* v5: capa sobreposta, cartões fixos */
++.nx-profile { overflow: visible; }
++.nx-cape { position: relative; flex: none; height: 100px; margin: 0 -14px 52px; background: none; overflow: visible; border-radius: 0; }
++.nx-cape-art { position: absolute; inset: 0; overflow: hidden; border-radius: var(--radius-xl) var(--radius-xl) 0 0; background: linear-gradient(135deg, #5b21b6, #5c0f1e); }
++.nx-model { position: absolute; left: 0; right: 0; bottom: -48px; height: 115px; margin: 0; border: 0; }
++.nx-news { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); grid-auto-rows: max-content; align-content: start; gap: 16px; min-height: 250px; }
++.nx-news .nx-card { height: 190px; min-height: 190px; transition: transform 140ms ease-out, border-color 140ms ease-out; }
++.nx-news .nx-thumb { flex: none; height: 70%; }
++.nx-news .nx-foot { flex: 1; width: 100%; padding: 0 12px; }
++.nx-news .nx-empty { min-height: 218px; }
++.nx-hero .nx-tagline { color: #9ca3af; max-width: 460px; text-shadow: 0 1px 3px #000; }
++.nx-hero .nx-play { font-weight: 600; letter-spacing: .5px; }
++.nx-ready { font-size: 11px; color: #6b7280; text-shadow: 0 1px 2px #000; }
++.nx-ready button { font-size: 12px; }
 diff --git a/apps/tauri/src-tauri/src/links.rs b/apps/tauri/src-tauri/src/links.rs
 index f82ffeb..49189a1 100644
 --- a/apps/tauri/src-tauri/src/links.rs
