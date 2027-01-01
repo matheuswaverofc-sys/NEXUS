@@ -4335,11 +4335,13 @@ index be1309d..21e64dc 100644
  }
 diff --git a/apps/renderer/src/renderer/src/routes/sync/index.tsx b/apps/renderer/src/renderer/src/routes/sync/index.tsx
 new file mode 100644
-index 0000000..7a05451
+index 0000000..14aa153
 --- /dev/null
 +++ b/apps/renderer/src/renderer/src/routes/sync/index.tsx
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,204 @@
++import { invoke } from '@tauri-apps/api/core'
 +import { createFileRoute, Link } from '@tanstack/react-router'
++import { useCallback, useEffect, useState } from 'react'
 +
 +import { Publisher } from '@/components/modpacks/Publisher'
 +import { useInstances } from '@/hooks/use-instances'
@@ -4347,29 +4349,73 @@ index 0000000..7a05451
 +
 +export const Route = createFileRoute('/sync/')({ component: SyncPage })
 +
-+function SyncPage() {
-+  const { data: instances = [], isLoading, isFetching, isError, refetch } = useInstances()
-+  const packs = instances.filter((i) => i.modLoader)
-+  const [main, ...others] = packs
++type Meta = { id: string; name: string; version: string; minecraft: string; loader: string }
++type Installed = { instance: string; meta: Meta; mods: number; available: string | null; error: string | null }
++type Plan = {
++  add: string[]
++  update: string[]
++  remove: string[]
++  conflicts: string[]
++  kept_removed: string[]
++  unchanged: number
++  bytes: number
++}
++type Review = { instance: string; meta: Meta; plan: Plan }
 +
-+  const card = (pack: (typeof packs)[number], featured = false) => (
-+    <article key={pack.id} className={featured ? 'nx-pack nx-pack-main' : 'nx-pack'}>
-+      <div className="nx-pack-cover">{pack.name.slice(0, 1).toUpperCase()}</div>
-+      <div>
-+        <h3>{pack.name}</h3>
-+        <p>
-+          Minecraft {pack.minecraftVersion} • {pack.modLoader}
-+        </p>
-+        <small>Sincronização não configurada</small>
-+      </div>
-+      <Link to="/" className="nx-secondary">
-+        Ver na biblioteca
-+      </Link>
-+      <button className="nx-secondary" onClick={() => void api.instance.openFolder(pack.id)}>
-+        Abrir pasta
-+      </button>
-+    </article>
-+  )
++function SyncPage() {
++  const { data: instances = [] } = useInstances()
++  const [packs, setPacks] = useState<Installed[]>([])
++  const [offer, setOffer] = useState<{ meta: Meta; files: number } | null>(null)
++  const [review, setReview] = useState<Review | null>(null)
++  const [replace, setReplace] = useState<string[]>([])
++  const [busy, setBusy] = useState('')
++  const [msg, setMsg] = useState('')
++
++  const run = useCallback(async (label: string, work: () => Promise<void>) => {
++    setBusy(label)
++    setMsg('')
++    try {
++      await work()
++    } catch (e) {
++      setMsg(String(e))
++    }
++    setBusy('')
++  }, [])
++
++  const load = useCallback(async () => setPacks(await invoke<Installed[]>('modpack_list')), [])
++  useEffect(() => void run('Verificando…', load), [run, load])
++
++  const add = () =>
++    run('Verificando…', async () => {
++      const next = await invoke<{ meta: Meta; files: number } | null>('modpack_import')
++      if (next) setOffer(next)
++      await load()
++    })
++
++  const check = (instance: string) =>
++    run('Verificando…', async () => {
++      const [meta, plan] = await invoke<[Meta, Plan]>('modpack_plan', { instance })
++      setReplace([])
++      setReview({ instance, meta, plan })
++    })
++
++  const apply = () =>
++    review &&
++    run('Instalando… não feche o launcher.', async () => {
++      await invoke('modpack_apply', { instance: review.instance, version: review.meta.version, replace })
++      setReview(null)
++      setOffer(null)
++      await load()
++      setMsg('Modpack atualizado com sucesso.')
++    })
++
++  const compatible = offer
++    ? instances.filter(
++        (i) =>
++          i.minecraftVersion === offer.meta.minecraft &&
++          i.modLoader?.toLowerCase() === offer.meta.loader.toLowerCase()
++      )
++    : []
 +
 +  return (
 +    <div className="nx-packs">
@@ -4379,27 +4425,120 @@ index 0000000..7a05451
 +          <h1>Modpacks</h1>
 +          <p>Gerencie e sincronize modpacks do seu servidor ou amigos.</p>
 +        </div>
-+        <button onClick={() => void refetch()} disabled={isFetching}>
-+          {isFetching ? 'Atualizando…' : 'Atualizar lista'}
++        <button disabled={!!busy} onClick={() => void add()}>
++          Adicionar Modpack
 +        </button>
 +      </header>
-+      <p className="nx-note">
-+        Já dá para publicar versões neste computador. O envio ao Google Drive e a atualização dos jogadores ainda não estão disponíveis. Por enquanto,
-+        esta página lista suas instâncias com mods.
-+      </p>
-+      {isLoading ? (
-+        <p>Carregando…</p>
-+      ) : isError ? (
-+        <p className="nx-err">Não foi possível ler as instâncias. Clique em “Atualizar lista”.</p>
-+      ) : !main ? (
-+        <p className="nx-note">Nenhum modpack instalado.</p>
-+      ) : (
-+        <>
-+          {card(main, true)}
-+          {others.length > 0 && <h2>Seus Modpacks</h2>}
-+          {others.map((p) => card(p))}
-+        </>
++      {busy && <p role="status">{busy}</p>}
++      {msg && <p role="status">{msg}</p>}
++
++      {offer && (
++        <section className="nx-pack nx-publisher">
++          <h2>
++            {offer.meta.name} {offer.meta.version}
++          </h2>
++          <p>
++            Minecraft {offer.meta.minecraft} • {offer.meta.loader} • {offer.files} arquivos
++          </p>
++          {compatible.map((i) => (
++            <button key={i.id} className="nx-secondary" disabled={!!busy} onClick={() => void check(i.id)}>
++              Usar a instância {i.name}
++            </button>
++          ))}
++          {compatible.length === 0 && (
++            <p>
++              Nenhuma instância compatível. <Link to="/">Crie uma na tela inicial</Link> e adicione o
++              modpack de novo.
++            </p>
++          )}
++        </section>
 +      )}
++
++      {review && (
++        <section className="nx-pack nx-publisher">
++          <h2>Revisar versão {review.meta.version}</h2>
++          <p>
++            {review.plan.add.length} novos, {review.plan.update.length} a atualizar,{' '}
++            {review.plan.remove.length} a remover, {review.plan.unchanged} sem alteração (
++            {(review.plan.bytes / 1048576).toFixed(1)} MB a copiar)
++          </p>
++          <details>
++            <summary>Ver arquivos</summary>
++            {[
++              ...review.plan.add.map((p) => `+ ${p}`),
++              ...review.plan.update.map((p) => `~ ${p}`),
++              ...review.plan.remove.map((p) => `− ${p}`),
++              ...review.plan.kept_removed.map((p) => `mantido (você alterou): ${p}`),
++            ].map((line) => (
++              <div key={line}>{line}</div>
++            ))}
++          </details>
++          {review.plan.conflicts.map((path) => (
++            <label key={path}>
++              Conflito: {path}
++              <select
++                value={replace.includes(path) ? 'admin' : 'mine'}
++                onChange={(e) =>
++                  setReplace((list) =>
++                    e.target.value === 'admin' ? [...list, path] : list.filter((p) => p !== path)
++                  )
++                }
++              >
++                <option value="mine">Preservar minha versão</option>
++                <option value="admin">Usar a do administrador (com backup)</option>
++              </select>
++            </label>
++          ))}
++          <button className="nx-primary" disabled={!!busy} onClick={() => void apply()}>
++            Confirmar
++          </button>
++          <button className="nx-secondary" disabled={!!busy} onClick={() => setReview(null)}>
++            Cancelar
++          </button>
++        </section>
++      )}
++
++      {packs.length === 0 && !offer && (
++        <div className="nx-pack nx-publisher">
++          <h2>Nenhum modpack instalado</h2>
++          <p>Adicione um modpack compartilhado para começar a sincronizar.</p>
++        </div>
++      )}
++      {packs.map((pack) => (
++        <article key={pack.instance} className="nx-pack">
++          <div className="nx-pack-cover">{pack.meta.name.slice(0, 1).toUpperCase()}</div>
++          <div>
++            <h3>{pack.meta.name}</h3>
++            <p>
++              Minecraft {pack.meta.minecraft} • {pack.meta.loader} • {pack.mods} mods • versão{' '}
++              {pack.meta.version}
++            </p>
++            <small>
++              {pack.error ??
++                (pack.available === pack.meta.version ? 'Atualizado' : 'Atualização disponível')}
++            </small>
++          </div>
++          <button className="nx-secondary" disabled={!!busy} onClick={() => void check(pack.instance)}>
++            {pack.available && pack.available !== pack.meta.version ? 'Atualizar Modpack' : 'Ver detalhes'}
++          </button>
++          <button className="nx-secondary" onClick={() => void api.instance.openFolder(pack.instance)}>
++            Abrir pasta
++          </button>
++          <button
++            className="nx-secondary"
++            disabled={!!busy}
++            onClick={() => {
++              if (window.confirm('Desvincular? A instância e os arquivos continuam.'))
++                void run('Desvinculando…', async () => {
++                  await invoke('modpack_unlink', { instance: pack.instance })
++                  await load()
++                })
++            }}
++          >
++            Desvincular
++          </button>
++        </article>
++      ))}
 +      <Publisher />
 +    </div>
 +  )
@@ -4748,23 +4887,47 @@ index 0000000..01ac25c
 +.nx-publisher label { display: grid; gap: 4px; color: #9c9c9c; }
 +.nx-publisher input { padding: 8px 10px; border: 1px solid #2a2a2a; border-radius: var(--radius-md); background: #0e0e0e; color: #fff; }
 +.nx-publisher h2 { margin: 0; font-size: 16px; }
+diff --git a/apps/tauri/src-tauri/src/instances.rs b/apps/tauri/src-tauri/src/instances.rs
+index 2f0b8d0..1b07d0d 100644
+--- a/apps/tauri/src-tauri/src/instances.rs
++++ b/apps/tauri/src-tauri/src/instances.rs
+@@ -1568,3 +1568,12 @@ mod tests {
+         assert!(copied.iter().all(|entry| entry["name"] != "Shaders"));
+     }
+ }
++
++/// Versão do Minecraft e loader de uma instância (usado pelos modpacks).
++pub fn target_of(id: &str) -> Result<(String, String), String> {
++    let directory = resolve_instance_dir(id)?;
++    let value = read_instance(&fs_safety::checked_join(&directory, "instance.json")?)?
++        .ok_or("Não foi possível ler a instância.")?;
++    let text = |key: &str| value.get(key).and_then(Value::as_str).unwrap_or("").to_string();
++    Ok((text("minecraftVersion"), text("modLoader")))
++}
 diff --git a/apps/tauri/src-tauri/src/lib.rs b/apps/tauri/src-tauri/src/lib.rs
-index c3212b3..ac19645 100644
+index c3212b3..68602c3 100644
 --- a/apps/tauri/src-tauri/src/lib.rs
 +++ b/apps/tauri/src-tauri/src/lib.rs
-@@ -6,6 +6,8 @@ mod cf;
+@@ -6,6 +6,10 @@ mod cf;
  mod config;
  mod content;
  mod creator;
 +mod modpack_core;
++mod modpack_install;
++mod modpack_player;
 +mod modpack_publish;
  mod discord;
  mod downloader;
  mod error;
-@@ -188,6 +190,8 @@ pub fn run() {
+@@ -188,6 +192,13 @@ pub fn run() {
              auth::auth_rename_offline,
              auth::auth_set_active,
              auth::auth_logout,
++            modpack_install::modpack_import,
++            modpack_install::modpack_plan,
++            modpack_install::modpack_apply,
++            modpack_install::modpack_list,
++            modpack_install::modpack_unlink,
 +            modpack_publish::modpack_analyze,
 +            modpack_publish::modpack_publish,
              skins::skins_list,
@@ -4772,7 +4935,7 @@ index c3212b3..ac19645 100644
              skins::skins_delete,
 diff --git a/apps/tauri/src-tauri/src/modpack_core.rs b/apps/tauri/src-tauri/src/modpack_core.rs
 new file mode 100644
-index 0000000..4714ebb
+index 0000000..361e052
 --- /dev/null
 +++ b/apps/tauri/src-tauri/src/modpack_core.rs
 @@ -0,0 +1,177 @@
@@ -4782,7 +4945,7 @@ index 0000000..4714ebb
 +use sha2::{Digest, Sha256};
 +use std::{fs, io, path::Path};
 +
-+const ROOTS: [&str; 7] = ["mods", "config", "defaultconfigs", "scripts", "kubejs", "resourcepacks", "shaderpacks"];
++pub const ROOTS: [&str; 7] = ["mods", "config", "defaultconfigs", "scripts", "kubejs", "resourcepacks", "shaderpacks"];
 +const STORE: &str = ".nexus";
 +
 +#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -4797,7 +4960,7 @@ index 0000000..4714ebb
 +#[derive(Serialize, Default, Debug)]
 +pub struct Changes { pub added: Vec<String>, pub modified: Vec<String>, pub removed: Vec<String>, pub unchanged: usize, pub bytes: u64 }
 +
-+fn hash(path: &Path) -> io::Result<(String, u64)> {
++pub fn hash(path: &Path) -> io::Result<(String, u64)> {
 +    let mut file = fs::File::open(path)?;
 +    let mut sha = Sha256::new();
 +    let mut buf = vec![0u8; 65536];
@@ -4876,7 +5039,7 @@ index 0000000..4714ebb
 +    list
 +}
 +
-+fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
++pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
 +    let tmp = path.with_extension("tmp");
 +    fs::write(&tmp, data)?;
 +    fs::rename(tmp, path)
@@ -4951,6 +5114,314 @@ index 0000000..4714ebb
 +        assert_eq!(history(&d), ["1.0.0", "1.1.0"]);
 +        assert_eq!(latest(&d).unwrap().unwrap().meta.version, "1.1.0");
 +        fs::remove_dir_all(d).unwrap();
++    }
++}
+diff --git a/apps/tauri/src-tauri/src/modpack_install.rs b/apps/tauri/src-tauri/src/modpack_install.rs
+new file mode 100644
+index 0000000..d2de9b9
+--- /dev/null
++++ b/apps/tauri/src-tauri/src/modpack_install.rs
+@@ -0,0 +1,94 @@
++use crate::modpack_core::{Manifest, Meta};
++use crate::modpack_player::{self as player, Plan, Record};
++use crate::{instances, launch, paths};
++use serde::Serialize;
++use std::{fs, path::PathBuf, sync::Mutex};
++use tauri_plugin_dialog::DialogExt;
++
++// A origem só vem do seletor do sistema. A trava evita duas operações ao mesmo tempo.
++static PICKED: Mutex<Option<(PathBuf, Manifest)>> = Mutex::new(None);
++
++#[derive(Serialize)]
++pub struct Offer { meta: Meta, files: usize }
++
++#[derive(Serialize)]
++pub struct Installed { instance: String, meta: Meta, mods: usize, available: Option<String>, error: Option<String> }
++
++fn root() -> PathBuf { paths::data_dir().join("modpacks") }
++
++fn work(instance: &str) -> Result<PathBuf, String> {
++    if instance.is_empty() || !instance.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
++        return Err("Instância inválida.".into());
++    }
++    Ok(root().join(instance))
++}
++
++/// Publicação nova escolhida agora (se for do mesmo modpack) ou a origem já registrada.
++fn prepare(instance: &str) -> Result<(PathBuf, PathBuf, Record, Manifest), String> {
++    if launch::is_running(instance.to_string()) { return Err("Feche o Minecraft antes de continuar.".into()); }
++    let work = work(instance)?;
++    let game = instances::game_dir(instance)?;
++    player::recover(&work, &game)?;
++    let picked = PICKED.lock().map_err(|e| e.to_string())?.clone();
++    let saved = player::load(&work);
++    let record = match (saved, picked) {
++        (Some(mut r), Some((source, m))) if m.meta.id == r.manifest.meta.id => { r.source = source; r }
++        (Some(r), _) => r,
++        (None, Some((source, manifest))) => Record { source, instance: instance.into(), manifest, ..Default::default() },
++        (None, None) => return Err("Adicione o modpack primeiro.".into()),
++    };
++    let next = player::published(&record.source)?;
++    if next.meta.id != record.manifest.meta.id { return Err("A origem agora contém outro modpack.".into()); }
++    let (mc, loader) = instances::target_of(instance)?;
++    if mc != next.meta.minecraft || !loader.eq_ignore_ascii_case(&next.meta.loader) {
++        return Err(format!("A instância precisa ser Minecraft {} com {}.", next.meta.minecraft, next.meta.loader));
++    }
++    Ok((work, game, record, next))
++}
++
++#[tauri::command]
++pub async fn modpack_import(app: tauri::AppHandle) -> Result<Option<Offer>, String> {
++    let Some(chosen) = app.dialog().file().blocking_pick_folder() else { return Ok(None) };
++    let source = chosen.into_path().map_err(|e| e.to_string())?;
++    let manifest = player::published(&source)?;
++    let offer = Offer { meta: manifest.meta.clone(), files: manifest.files.len() };
++    *PICKED.lock().map_err(|e| e.to_string())? = Some((source, manifest));
++    Ok(Some(offer))
++}
++
++#[tauri::command]
++pub async fn modpack_plan(instance: String) -> Result<(Meta, Plan), String> {
++    let (_, game, record, next) = prepare(&instance)?;
++    let plan = player::plan(&game, &record, &next)?;
++    Ok((next.meta, plan))
++}
++
++#[tauri::command]
++pub async fn modpack_apply(instance: String, version: String, replace: Vec<String>) -> Result<(), String> {
++    static BUSY: Mutex<()> = Mutex::new(());
++    let _guard = BUSY.try_lock().map_err(|_| "Outra atualização está em andamento.")?;
++    let (work, game, record, next) = prepare(&instance)?;
++    if next.meta.version != version { return Err("A publicação mudou. Revise de novo.".into()); }
++    player::apply(&game, &work, record, next, &replace).map(|_| ())
++}
++
++#[tauri::command]
++pub async fn modpack_list() -> Vec<Installed> {
++    let Ok(items) = fs::read_dir(root()) else { return Vec::new() };
++    items.flatten().filter_map(|item| player::load(&item.path())).map(|r| {
++        let next = player::published(&r.source);
++        Installed {
++            mods: r.applied.keys().filter(|p| p.starts_with("mods/")).count(),
++            available: next.as_ref().ok().map(|m| m.meta.version.clone()),
++            error: next.err(),
++            meta: r.manifest.meta,
++            instance: r.instance,
++        }
++    }).collect()
++}
++
++/// Só remove a associação. A instância, os arquivos e os backups ficam.
++#[tauri::command]
++pub async fn modpack_unlink(instance: String) -> Result<(), String> {
++    fs::remove_file(work(&instance)?.join("record.json")).map_err(|e| e.to_string())
++}
+diff --git a/apps/tauri/src-tauri/src/modpack_player.rs b/apps/tauri/src-tauri/src/modpack_player.rs
+new file mode 100644
+index 0000000..43f0b99
+--- /dev/null
++++ b/apps/tauri/src-tauri/src/modpack_player.rs
+@@ -0,0 +1,202 @@
++//! Instalação e atualização na instância do jogador, com backup e rollback.
++use crate::modpack_core::{self as core, hash, write_atomic, Manifest, ROOTS};
++use serde::{Deserialize, Serialize};
++use std::{collections::BTreeMap, fs, io, path::{Component, Path, PathBuf}};
++
++#[derive(Serialize, Deserialize, Clone, Default)]
++pub struct Record { pub source: PathBuf, pub instance: String, pub manifest: Manifest, pub applied: BTreeMap<String, String> }
++
++#[derive(Serialize, Default, Debug)]
++pub struct Plan { pub add: Vec<String>, pub update: Vec<String>, pub remove: Vec<String>, pub conflicts: Vec<String>, pub kept_removed: Vec<String>, pub unchanged: usize, pub bytes: u64 }
++
++/// Caminho relativo seguro, dentro de uma pasta de modpack e sem atalhos no meio.
++fn target(base: &Path, rel: &str) -> Result<PathBuf, String> {
++    let parts: Vec<_> = Path::new(rel).components().collect();
++    let safe = !rel.contains(['\\', ':']) && parts.len() > 1
++        && parts.iter().all(|c| matches!(c, Component::Normal(_)))
++        && ROOTS.iter().any(|r| rel.starts_with(&format!("{r}/")));
++    if !safe { return Err(format!("Caminho não permitido: {rel}")); }
++    let mut path = base.to_path_buf();
++    for part in parts {
++        path.push(part);
++        if fs::symlink_metadata(&path).is_ok_and(|m| m.is_symlink()) { return Err(format!("Atalho não permitido: {rel}")); }
++    }
++    Ok(path)
++}
++
++pub fn published(source: &Path) -> Result<Manifest, String> {
++    let m = core::latest(source).map_err(|e| format!("Manifesto ilegível: {e}"))?
++        .ok_or("Esta pasta não tem uma publicação (.nexus/manifest.json).")?;
++    for f in &m.files {
++        target(source, &f.path)?;
++        if f.sha256.len() != 64 || !f.sha256.bytes().all(|b| b.is_ascii_hexdigit()) { return Err("Manifesto inválido.".into()); }
++    }
++    Ok(m)
++}
++
++fn current(path: &Path) -> Result<Option<String>, String> {
++    match hash(path) {
++        Ok((h, _)) => Ok(Some(h)),
++        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
++        Err(e) => Err(format!("Não foi possível ler {}: {e}", path.display())),
++    }
++}
++
++pub fn plan(game: &Path, record: &Record, next: &Manifest) -> Result<Plan, String> {
++    let mut p = Plan::default();
++    for f in &next.files {
++        let local = current(&target(game, &f.path)?)?;
++        let base = record.applied.get(&f.path);
++        let forced = f.policy == "force-update";
++        match local {
++            Some(ref h) if *h == f.sha256 => p.unchanged += 1,
++            None if base == Some(&f.sha256) && !forced => p.unchanged += 1,
++            None => { p.add.push(f.path.clone()); p.bytes += f.size; }
++            Some(ref h) if base == Some(h) || forced => { p.update.push(f.path.clone()); p.bytes += f.size; }
++            Some(_) if base == Some(&f.sha256) => p.unchanged += 1,
++            Some(_) => p.conflicts.push(f.path.clone()),
++        }
++    }
++    for (path, applied) in &record.applied {
++        if next.files.iter().any(|f| &f.path == path) { continue; }
++        match current(&target(game, path)?)? {
++            Some(h) if h == *applied => p.remove.push(path.clone()),
++            Some(_) => p.kept_removed.push(path.clone()),
++            None => {}
++        }
++    }
++    Ok(p)
++}
++
++/// Desfaz uma operação interrompida, usando o diário gravado antes de alterar.
++pub fn recover(work: &Path, game: &Path) -> Result<(), String> {
++    let journal = work.join("journal.json");
++    let Ok(data) = fs::read(&journal) else { return Ok(()) };
++    let (backup, entries): (PathBuf, Vec<(String, bool)>) = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
++    for (rel, existed) in entries {
++        let to = target(game, &rel)?;
++        if existed { fs::copy(backup.join(&rel), &to).map_err(|e| format!("Falha ao restaurar {rel}: {e}"))?; }
++        else if to.exists() { fs::remove_file(&to).map_err(|e| format!("Falha ao restaurar {rel}: {e}"))?; }
++    }
++    fs::remove_file(journal).map_err(|e| e.to_string())
++}
++
++fn put(from: &Path, to: &Path) -> io::Result<()> {
++    fs::create_dir_all(to.parent().unwrap_or(to))?;
++    let mut tmp = to.as_os_str().to_owned();
++    tmp.push(".nexus-tmp");
++    fs::copy(from, &tmp)?;
++    fs::rename(tmp, to)
++}
++
++/// `replace` lista os conflitos em que o jogador escolheu a versão do administrador.
++pub fn apply(game: &Path, work: &Path, mut record: Record, next: Manifest, replace: &[String]) -> Result<Record, String> {
++    let io = |e: io::Error| format!("Erro de arquivo: {e}");
++    fs::create_dir_all(work).map_err(io)?;
++    recover(work, game)?;
++    let p = plan(game, &record, &next)?;
++    let writes: Vec<_> = next.files.iter()
++        .filter(|f| p.add.contains(&f.path) || p.update.contains(&f.path) || (p.conflicts.contains(&f.path) && replace.contains(&f.path)))
++        .collect();
++    // 1. Staging: tudo é copiado e conferido antes de tocar na instância.
++    let staging = work.join("staging");
++    let _ = fs::remove_dir_all(&staging);
++    fs::create_dir_all(&staging).map_err(io)?;
++    for f in &writes {
++        let copy = staging.join(&f.sha256);
++        fs::copy(record.source.join(".nexus/objects").join(&f.sha256), &copy).map_err(|e| format!("Falta um arquivo na publicação ({}): {e}", f.path))?;
++        if hash(&copy).map_err(io)?.0 != f.sha256 { return Err(format!("Arquivo corrompido na publicação: {}", f.path)); }
++    }
++    // 2. Backup e diário.
++    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
++    let backup = work.join("backups").join(stamp.to_string());
++    let mut journal = Vec::new();
++    for rel in writes.iter().map(|f| &f.path).chain(&p.remove) {
++        let from = target(game, rel)?;
++        let existed = from.is_file();
++        if existed { put(&from, &backup.join(rel)).map_err(io)?; }
++        journal.push((rel.clone(), existed));
++    }
++    let data = serde_json::to_vec(&(&backup, &journal)).map_err(|e| e.to_string())?;
++    write_atomic(&work.join("journal.json"), &data).map_err(io)?;
++    // 3. Aplicar; qualquer falha restaura o estado anterior.
++    let result = (|| -> Result<(), String> {
++        for f in &writes {
++            let to = target(game, &f.path)?;
++            put(&staging.join(&f.sha256), &to).map_err(io)?;
++            if hash(&to).map_err(io)?.0 != f.sha256 { return Err(format!("Falha na verificação: {}", f.path)); }
++        }
++        for rel in &p.remove { fs::remove_file(target(game, rel)?).map_err(io)?; }
++        record.applied.retain(|path, _| next.files.iter().any(|f| &f.path == path));
++        for f in &next.files {
++            // Arquivo preservado mantém o hash antigo e continua identificado.
++            if !p.conflicts.contains(&f.path) || replace.contains(&f.path) { record.applied.insert(f.path.clone(), f.sha256.clone()); }
++        }
++        record.manifest = next.clone();
++        let data = serde_json::to_vec_pretty(&record).map_err(|e| e.to_string())?;
++        write_atomic(&work.join("record.json"), &data).map_err(io)
++    })();
++    if let Err(e) = result {
++        recover(work, game)?;
++        return Err(format!("{e}. A instância foi restaurada."));
++    }
++    fs::remove_file(work.join("journal.json")).map_err(io)?;
++    let _ = fs::remove_dir_all(staging);
++    Ok(record)
++}
++
++pub fn load(work: &Path) -> Option<Record> { serde_json::from_slice(&fs::read(work.join("record.json")).ok()?).ok() }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    fn w(d: &Path, p: &str, s: &str) { fs::create_dir_all(d.join(p).parent().unwrap()).unwrap(); fs::write(d.join(p), s).unwrap(); }
++    fn r(d: &Path, p: &str) -> String { fs::read_to_string(d.join(p)).unwrap_or_default() }
++    fn publish(d: &Path, v: &str) -> Manifest {
++        let meta = core::Meta { id: "a".into(), name: "A".into(), version: v.into(), minecraft: "1".into(), loader: "fabric".into() };
++        core::publish(d, meta, &core::digest(&core::scan(d).unwrap())).unwrap()
++    }
++
++    #[test]
++    fn dois_jogadores() {
++        let root = std::env::temp_dir().join(format!("nxp-{}", std::process::id()));
++        let _ = fs::remove_dir_all(&root);
++        let (admin, game, work) = (root.join("admin"), root.join("jogo"), root.join("dados"));
++        for (p, s) in [("mods/a.jar", "a"), ("mods/b.jar", "b"), ("mods/velho.jar", "v"), ("config/c.txt", "1")] { w(&admin, p, s); }
++        for (p, s) in [("saves/m/level.dat", "mundo"), ("options.txt", "minhas"), ("mods/meu.jar", "meu")] { w(&game, p, s); }
++        let one = publish(&admin, "1.0.0");
++        let rec = Record { source: admin.clone(), ..Default::default() };
++        let rec = apply(&game, &work, rec, one.clone(), &[]).unwrap();
++        assert_eq!(r(&game, "mods/a.jar"), "a");
++        assert_eq!(plan(&game, &load(&work).unwrap(), &one).unwrap().unchanged, 4); // reinício, sem mudanças
++        w(&game, "config/c.txt", "minha");
++        w(&admin, "mods/a.jar", "a2"); w(&admin, "mods/novo.jar", "n"); w(&admin, "config/c.txt", "2");
++        fs::remove_file(admin.join("mods/velho.jar")).unwrap();
++        let two = publish(&admin, "1.1.0");
++        let p = plan(&game, &rec, &two).unwrap();
++        assert_eq!((p.add.len(), p.update.len(), p.remove.len(), p.conflicts.len(), p.unchanged), (1, 1, 1, 1, 1));
++        // cópia corrompida: nada muda
++        let object = admin.join(".nexus/objects").join(&two.files.iter().find(|f| f.path == "mods/novo.jar").unwrap().sha256);
++        fs::write(&object, "lixo").unwrap();
++        assert!(apply(&game, &work, rec.clone(), two.clone(), &[]).is_err());
++        assert_eq!(r(&game, "mods/a.jar"), "a");
++        fs::write(&object, "n").unwrap();
++        // falha no meio da aplicação: rollback
++        fs::create_dir_all(game.join("mods/novo.jar.nexus-tmp")).unwrap();
++        assert!(apply(&game, &work, rec.clone(), two.clone(), &[]).is_err());
++        assert_eq!((r(&game, "mods/a.jar"), r(&game, "mods/velho.jar")), ("a".into(), "v".into()));
++        fs::remove_dir(game.join("mods/novo.jar.nexus-tmp")).unwrap();
++        let rec = apply(&game, &work, rec, two.clone(), &[]).unwrap();
++        assert_eq!((r(&game, "mods/a.jar"), r(&game, "config/c.txt")), ("a2".into(), "minha".into()));
++        assert!(!game.join("mods/velho.jar").exists());
++        for (p, s) in [("saves/m/level.dat", "mundo"), ("options.txt", "minhas"), ("mods/meu.jar", "meu")] { assert_eq!(r(&game, p), s); }
++        // interrupção: o diário desfaz na próxima operação
++        w(&work, "bk/mods/a.jar", "a2"); w(&game, "mods/a.jar", "pela metade");
++        fs::write(work.join("journal.json"), serde_json::to_vec(&(work.join("bk"), vec![("mods/a.jar", true)])).unwrap()).unwrap();
++        recover(&work, &game).unwrap();
++        assert_eq!(r(&game, "mods/a.jar"), "a2");
++        assert!(target(&game, "mods/../options.txt").is_err() && target(&game, "saves/x").is_err());
++        assert_eq!(rec.manifest.meta.version, "1.1.0");
++        fs::remove_dir_all(root).unwrap();
 +    }
 +}
 diff --git a/apps/tauri/src-tauri/src/modpack_publish.rs b/apps/tauri/src-tauri/src/modpack_publish.rs
