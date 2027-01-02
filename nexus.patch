@@ -5617,19 +5617,23 @@ HcmV?d00001
 
 diff --git a/apps/renderer/src/renderer/src/components/Cosmetics.tsx b/apps/renderer/src/renderer/src/components/Cosmetics.tsx
 new file mode 100644
-index 0000000..7dcee56
+index 0000000..a7ee1c4
 --- /dev/null
 +++ b/apps/renderer/src/renderer/src/components/Cosmetics.tsx
-@@ -0,0 +1,119 @@
+@@ -0,0 +1,136 @@
 +import { invoke } from '@tauri-apps/api/core'
 +import { useState } from 'react'
 +
 +import { SkinViewer3DLazy as Viewer } from '@/components/ui/SkinViewer3DLazy'
 +import { useInstances } from '@/hooks/use-instances'
 +
-+const CAPES = Object.entries(
-+  import.meta.glob<string>('../assets/capes/*.png', { eager: true, query: '?inline', import: 'default' })
-+).map(([path, url]) => ({ name: path.split('/').pop()!.replace('.png', ''), url }))
++const FILES = import.meta.glob<string>('../assets/capes/*.png', { eager: true, query: '?inline', import: 'default' })
++const CAPES = ['aurora:Aurora', 'brasa:Brasa', 'ceu:Céu', 'esmeralda:Esmeralda', 'obsidiana:Obsidiana', 'ouro:Ouro'].map(
++  (entry) => {
++    const [id, label] = entry.split(':')
++    return { id, label, url: FILES[`../assets/capes/${id}.png`] }
++  }
++)
 +
 +const remember = (key: string, value?: string) => {
 +  try {
@@ -5642,100 +5646,113 @@ index 0000000..7dcee56
 +
 +type Props = { skin: string | null; slim: boolean; username: string }
 +
++// Só para contas offline: contas Microsoft usam os cosméticos oficiais.
 +export function Cosmetics({ skin, slim, username }: Props) {
 +  const { data: instances = [] } = useInstances()
-+  const [name, setName] = useState(username)
-+  const [cape, setCape] = useState(() => remember('nexus-cape') || null)
-+  const [instance, setInstance] = useState('')
++  const key = `nexus-cape:${username}`
++  const [capeId, setCapeId] = useState(() => remember(key))
 +  const [group, setGroup] = useState(() => remember('nexus-cosmetics-group'))
 +  const [msg, setMsg] = useState('')
++  const [busy, setBusy] = useState(false)
++  const cape = CAPES.find((c) => c.id === capeId)?.url ?? null
++  const look = { name: username, slim, skin, cape }
 +
-+  const pick = (url: string | null) => {
-+    setCape(url)
-+    remember('nexus-cape', url ?? '')
++  const pick = (id: string) => {
++    setCapeId(id)
++    remember(key, id)
++    setMsg('')
 +  }
 +
-+  async function send(command: 'cosmetics_apply' | 'cosmetics_share') {
-+    const look = { name: name || username, slim, skin, cape }
++  async function run(task: () => Promise<string>) {
++    setBusy(true)
++    setMsg('')
 +    try {
-+      if (command === 'cosmetics_share') {
-+        const path = await invoke<string | null>(command, { look })
-+        if (path) setMsg(`Arquivos salvos em ${path}. Envie o conteúdo para o repositório do grupo.`)
-+        return
-+      }
-+      remember('nexus-cosmetics-group', group)
-+      const hasMod = await invoke<boolean | null>(command, {
-+        look,
-+        group,
-+        instance: instance === 'folder' ? null : instance,
-+      })
-+      if (hasMod !== null)
-+        setMsg(
-+          hasMod
-+            ? 'Aplicado. Abra o jogo para ver.'
-+            : 'Arquivos aplicados, mas falta instalar o mod CustomSkinLoader nesta instância.'
-+        )
++      setMsg(await task())
 +    } catch (e) {
 +      setMsg(String(e))
 +    }
++    setBusy(false)
 +  }
++
++  // instance null: o app abre a escolha de pasta (CurseForge).
++  const apply = (instance: string | null) =>
++    invoke<boolean | null>('cosmetics_apply', { look, group, instance })
++
++  const applyAll = () =>
++    run(async () => {
++      remember('nexus-cosmetics-group', group)
++      let noMod = 0
++      const failed: string[] = []
++      for (const i of instances) {
++        try {
++          if ((await apply(i.id)) === false) noMod++
++        } catch (e) {
++          failed.push(`${i.name}: ${String(e)}`)
++        }
++      }
++      if (failed.length) return `Falhou em ${failed.join('; ')}`
++      return noMod
++        ? `Salvo. Falta o mod CustomSkinLoader em ${noMod} instância(s).`
++        : 'Aplicado em todas as instâncias.'
++    })
++
++  const removeAll = () =>
++    run(async () => {
++      for (const i of instances) await invoke('cosmetics_remove', { name: username, instance: i.id })
++      const failed = await invoke<string[]>('cosmetics_clear', { name: username })
++      return failed.length ? `Falhou em ${failed.join('; ')}` : 'Skin e capa removidas.'
++    })
 +
 +  return (
 +    <section className="nx-pack nx-publisher">
-+      <h2>Capas NEXUS e multiplayer</h2>
++      <h2>{username} · Capas NEXUS</h2>
 +      <div className="nx-capes">
 +        {skin && <Viewer skinUrl={skin} capeUrl={cape} angle={Math.PI * 0.85} width={110} height={160} />}
-+        <button className="nx-capecard" aria-current={!cape} onClick={() => pick(null)}>
++        <button className="nx-capecard" aria-current={!cape} onClick={() => pick('')}>
 +          <span>⊘</span>
 +          Nenhuma
 +        </button>
 +        {CAPES.map((c) => (
-+          <button key={c.name} className="nx-capecard" aria-current={cape === c.url} onClick={() => pick(c.url)}>
++          <button key={c.id} className="nx-capecard" aria-current={capeId === c.id} onClick={() => pick(c.id)}>
 +            <svg viewBox="1 1 10 16">
 +              <image href={c.url} width="64" height="32" />
 +            </svg>
-+            {c.name}
++            {c.label}
 +          </button>
 +        ))}
 +      </div>
 +      <label>
-+        Capa própria (PNG 64x32)
-+        <input
-+          type="file"
-+          accept="image/png"
-+          onChange={(e) => {
-+            const file = e.target.files?.[0]
-+            if (!file) return
-+            const reader = new FileReader()
-+            reader.onload = () => pick(String(reader.result))
-+            reader.readAsDataURL(file)
-+          }}
-+        />
-+      </label>
-+      <label>
-+        Nome no jogo
-+        <input value={name} placeholder={username} onChange={(e) => setName(e.target.value)} />
-+      </label>
-+      <label>
-+        Endereço do grupo (opcional)
++        Endereço do grupo (para ver os amigos)
 +        <input value={group} placeholder="https://…" onChange={(e) => setGroup(e.target.value)} />
 +      </label>
-+      <select aria-label="Instância" value={instance} onChange={(e) => setInstance(e.target.value)}>
-+        <option value="">Escolha a instância</option>
-+        {instances.map((i) => (
-+          <option key={i.id} value={i.id}>
-+            {i.name}
-+          </option>
-+        ))}
-+        <option value="folder">Outra pasta (CurseForge)…</option>
-+      </select>
-+      <button className="nx-primary" disabled={!skin || !instance} onClick={() => void send('cosmetics_apply')}>
++      <button className="nx-primary" disabled={busy || !skin || !instances.length} onClick={() => void applyAll()}>
 +        Aplicar no jogo
 +      </button>
-+      <button className="nx-secondary" disabled={!skin} onClick={() => void send('cosmetics_share')}>
++      <button
++        className="nx-secondary"
++        disabled={busy || !skin}
++        onClick={() =>
++          void run(async () => ((await apply(null)) === null ? '' : 'Aplicado na pasta escolhida.'))
++        }
++      >
++        Pasta do CurseForge…
++      </button>
++      <button
++        className="nx-secondary"
++        disabled={busy || !skin}
++        onClick={() =>
++          void run(async () => {
++            const path = await invoke<string | null>('cosmetics_share', { look })
++            return path ? `Arquivos salvos em ${path}.` : ''
++          })
++        }
++      >
 +        Preparar para os amigos
 +      </button>
-+      {!skin && <p>Selecione uma skin acima.</p>}
++      <button className="nx-secondary" disabled={busy} onClick={() => void removeAll()}>
++        Remover do jogo
++      </button>
++      {!skin && <p>Adicione e selecione uma skin acima.</p>}
 +      {msg && <p role="status">{msg}</p>}
 +    </section>
 +  )
@@ -5744,24 +5761,26 @@ diff --git a/apps/renderer/src/renderer/src/components/layout/AppShell.tsx b/app
 index bad3488..22c104d 100644
 --- a/apps/renderer/src/renderer/src/components/layout/AppShell.tsx
 +++ b/apps/renderer/src/renderer/src/components/layout/AppShell.tsx
-@@ -4,7 +4,6 @@ import { Link, useLocation } from '@tanstack/react-router'
+@@ -4,7 +4,7 @@ import { Link, useLocation } from '@tanstack/react-router'
  import { Info, X } from '@/components/ui/Icon'
  import { TitleBar } from './TitleBar'
  import { Sidebar } from './Sidebar'
 -import { StatusBar } from './StatusBar'
++import { IdentityGate } from '@/components/IdentityGate'
  import { StorageNotice } from './StorageNotice'
  import { RecoveryNotice } from './RecoveryNotice'
  import { WindowNotice } from './WindowNotice'
-@@ -236,7 +235,7 @@ export function AppShell({ children }: { children: ReactNode }) {
+@@ -236,7 +236,8 @@ export function AppShell({ children }: { children: ReactNode }) {
            position: 'relative',
          }}
        >
 -        {showMigrationNotice && <MigrationNotice120 onDismiss={dismissMigrationNotice} />}
 +        {false && showMigrationNotice && <MigrationNotice120 onDismiss={dismissMigrationNotice} />}
++        <IdentityGate />
          <WindowNotice />
          <AppUpdateNotice />
          <StorageNotice />
-@@ -262,7 +261,6 @@ export function AppShell({ children }: { children: ReactNode }) {
+@@ -262,7 +263,6 @@ export function AppShell({ children }: { children: ReactNode }) {
          >
            {children}
          </div>
@@ -6719,10 +6738,10 @@ index 0000000..c488191
 +}
 diff --git a/apps/renderer/src/renderer/src/components/modpacks/Publisher.tsx b/apps/renderer/src/renderer/src/components/modpacks/Publisher.tsx
 new file mode 100644
-index 0000000..bd72ca6
+index 0000000..37dfaac
 --- /dev/null
 +++ b/apps/renderer/src/renderer/src/components/modpacks/Publisher.tsx
-@@ -0,0 +1,146 @@
+@@ -0,0 +1,148 @@
 +import { invoke } from '@tauri-apps/api/core'
 +import { useState } from 'react'
 +
@@ -6733,6 +6752,9 @@ index 0000000..bd72ca6
 +  changes: { added: string[]; modified: string[]; removed: string[]; unchanged: number; bytes: number }
 +  last: Meta | null
 +  history: string[]
++  files: string[]
++  pending: boolean
++  stale: boolean
 +  curseforge: Meta | null
 +}
 +
@@ -6747,26 +6769,29 @@ index 0000000..bd72ca6
 +  const [zipLink, setZipLink] = useState('')
 +  const [needsLink, setNeedsLink] = useState(false)
 +
-+  async function prepare() {
-+    const done = await invoke<{ folder: string; needs_link: boolean } | null>('drive_prepare', {
-+      zipLink: zipLink || null,
-+    })
-+    if (!done) return setMsg('Versão publicada. Falta preparar os arquivos.')
-+    setNeedsLink(done.needs_link)
-+    setZipLink('')
-+    setMsg(
-+      done.needs_link
-+        ? `modpack.zip salvo em ${done.folder}. Só na primeira vez: envie o ZIP ao Drive, compartilhe como “Qualquer pessoa com o link”, cole o link abaixo e clique em “Gerar catalog.json”.`
-+        : `Arquivos prontos em ${done.folder}. Envie modpack.zip e depois catalog.json ao Drive, escolhendo atualizar os arquivos existentes.`
-+    )
-+  }
-+
-+  async function prepareOnly() {
++  async function prepare(release: { meta: Meta; digest: string } | null) {
 +    setBusy(true)
++    setMsg('Gerando os arquivos. Com muitos mods, isso pode demorar.')
 +    try {
-+      await prepare()
++      const done = await invoke<{ folder: string; needs_link: boolean } | null>('drive_prepare', {
++        zipLink: zipLink || null,
++        meta: release?.meta ?? null,
++        digest: release?.digest ?? null,
++      })
++      if (!done) {
++        setMsg('Escolha de pasta cancelada. Nada foi gerado.')
++      } else {
++        setNeedsLink(done.needs_link)
++        setZipLink('')
++        await analyze(false, true)
++        setMsg(
++          done.needs_link
++            ? `modpack.zip salvo em ${done.folder}. Envie ao Drive, compartilhe como “Qualquer pessoa com o link”, cole o link abaixo e clique em “Gerar catalog.json”.`
++            : `modpack.zip e catalog.json salvos em ${done.folder}.`
++        )
++      }
 +    } catch (e) {
-+      setMsg(String(e))
++      setMsg(`Falhou: ${String(e)}`)
 +    }
 +    setBusy(false)
 +  }
@@ -6777,33 +6802,19 @@ index 0000000..bd72ca6
 +    return `${major}.${minor + 1}.0`
 +  }
 +
-+  async function analyze(pick: boolean) {
++  async function analyze(pick: boolean, keep = false) {
 +    setBusy(true)
-+    setMsg('')
++    if (!keep) setMsg('')
 +    try {
 +      const next = await invoke<Review | null>('modpack_analyze', { pick })
 +      if (next) {
 +        setReview(next)
-+        const changed = next.changes.added.length + next.changes.modified.length + next.changes.removed.length
 +        setMeta(
 +          next.last
-+            ? { ...next.last, version: changed ? bump(next.last.version) : next.last.version }
++            ? { ...next.last, version: next.stale ? bump(next.last.version) : next.last.version }
 +            : { ...(next.curseforge ?? EMPTY), id: crypto.randomUUID() }
 +        )
 +      }
-+    } catch (e) {
-+      setMsg(String(e))
-+    }
-+    setBusy(false)
-+  }
-+
-+  async function publish() {
-+    if (!review || !window.confirm(`Publicar a versão ${meta.version}?`)) return
-+    setBusy(true)
-+    try {
-+      await invoke('modpack_publish', { meta, digest: review.digest })
-+      await analyze(false)
-+      await prepare()
 +    } catch (e) {
 +      setMsg(String(e))
 +    }
@@ -6830,15 +6841,24 @@ index 0000000..bd72ca6
 +            {c.added.length} adicionados, {c.modified.length} modificados, {c.removed.length}{' '}
 +            removidos, {c.unchanged} sem alteração ({(c.bytes / 1048576).toFixed(1)} MB novos)
 +          </p>
++          {review.pending && <p>A versão {review.last?.version} está registrada, mas o ZIP ainda não foi gerado.</p>}
 +          <details>
-+            <summary>Ver arquivos</summary>
-+            {(['added', 'modified', 'removed'] as const).flatMap((kind) =>
-+              c[kind].map((path) => (
-+                <div key={path}>
-+                  {{ added: '+', modified: '~', removed: '−' }[kind]} {path}
-+                </div>
-+              ))
-+            )}
++            <summary>Ver arquivos ({review.files.length})</summary>
++            {[...new Set(review.files.map((f) => f.split('/')[0]))].map((root) => (
++              <details key={root}>
++                <summary>{root}</summary>
++                {review.files
++                  .filter((f) => f.startsWith(`${root}/`))
++                  .map((f) => (
++                    <div key={f}>
++                      <strong>{f.slice(f.lastIndexOf('/') + 1)}</strong> <small>{f}</small>
++                    </div>
++                  ))}
++              </details>
++            ))}
++            {c.removed.map((f) => (
++              <div key={f}>Removido: {f}</div>
++            ))}
 +          </details>
 +          {(Object.keys(LABELS) as (keyof typeof LABELS)[]).map((key) => (
 +            <label key={key}>
@@ -6846,7 +6866,8 @@ index 0000000..bd72ca6
 +              <input value={meta[key]} onChange={(e) => setMeta({ ...meta, [key]: e.target.value })} />
 +            </label>
 +          ))}
-+          <button className="nx-primary" disabled={busy || total === 0} onClick={() => void publish()}>
++          <button className="nx-primary" disabled={busy || (total === 0 && !review.pending)}
++            onClick={() => void prepare({ meta, digest: review.digest })}>
 +            Publicar atualização
 +          </button>
 +          {needsLink && (
@@ -6857,8 +6878,8 @@ index 0000000..bd72ca6
 +              onChange={(e) => setZipLink(e.target.value)}
 +            />
 +          )}
-+          {(needsLink || (review.last && total === 0)) && (
-+            <button className="nx-secondary" disabled={busy} onClick={() => void prepareOnly()}>
++          {(needsLink || (review.last && !review.pending && total === 0)) && (
++            <button className="nx-secondary" disabled={busy} onClick={() => void prepare(null)}>
 +              {needsLink ? 'Gerar catalog.json' : 'Preparar arquivos novamente'}
 +            </button>
 +          )}
@@ -8824,7 +8845,7 @@ index be1309d..f3b33ea 100644
  
    async function handleApply() {
      if (!selected || !msAccount) return
-@@ -136,526 +197,205 @@ function SkinsPage_() {
+@@ -136,526 +197,210 @@ function SkinsPage_() {
      }
    }
  
@@ -8925,13 +8946,14 @@ index be1309d..f3b33ea 100644
 +              <h2>{nameOf(selected)}</h2>
 +              <p>{label(selected.variant)}</p>
 +              <small>Adicionada em {fmtDate(selected.addedAt)}</small>
-+              <button className="nx-primary" onClick={handleApply} disabled={!msAccount || applying}>
++              {msAccount && (
++              <button className="nx-primary" onClick={handleApply} disabled={applying}>
 +                {applying ? 'Aplicando…' : 'Usar skin'}
 +              </button>
++              )}
 +              <button className="nx-secondary" onClick={() => void handleDelete(selected.id)}>
 +                Excluir
 +              </button>
-+              {!msAccount && <small>Entre com uma conta Microsoft para aplicar a skin.</small>}
 +            </>
 +          ) : (
 +            <p>Adicione uma skin para começar.</p>
@@ -9192,12 +9214,14 @@ index be1309d..f3b33ea 100644
 -                {t.skins.addedOn(fmtDate(selected.addedAt))}
 -              </div>
 -            </div>
-+      <Cosmetics
-+        key={activeAccount?.uuid}
-+        skin={skinUrl}
-+        slim={selected?.variant === 'slim'}
-+        username={activeAccount?.username ?? ''}
-+      />
++      {activeAccount?.type === 'offline' && (
++        <Cosmetics
++          key={activeAccount.uuid}
++          skin={skinUrl}
++          slim={selected?.variant === 'slim'}
++          username={activeAccount.username}
++        />
++      )}
  
 -            {/* Actions */}
 -            <div
@@ -9249,13 +9273,13 @@ index be1309d..f3b33ea 100644
 -              >
 -                {msg.text}
 -              </div>
++      {msAccount && (
++        <>
 +      <div className="nx-skins-head">
 +        <strong>Capas da Conta</strong>
 +        <hr />
 +      </div>
-+      {!msAccount ? (
-+        <p>Entre com uma conta Microsoft para ver suas capas.</p>
-+      ) : capeState === 'loading' ? (
++      {capeState === 'loading' ? (
 +        <p>Carregando capas…</p>
 +      ) : capeState === 'error' ? (
 +        <p className="nx-err">
@@ -9317,6 +9341,8 @@ index be1309d..f3b33ea 100644
 +            </button>
 +          ))}
 +        </div>
++      )}
++        </>
 +      )}
      </div>
    )
@@ -9757,10 +9783,10 @@ index 86411c9..ca33741 100644
  function applyDocumentLanguage(lang: Lang): void {
 diff --git a/apps/renderer/src/renderer/src/styles/nexus.css b/apps/renderer/src/renderer/src/styles/nexus.css
 new file mode 100644
-index 0000000..68ac0a0
+index 0000000..5c8492c
 --- /dev/null
 +++ b/apps/renderer/src/renderer/src/styles/nexus.css
-@@ -0,0 +1,329 @@
+@@ -0,0 +1,331 @@
 +:root {
 +  --bg: #111111 !important;
 +  --surface: #191919 !important;
@@ -10090,12 +10116,14 @@ index 0000000..68ac0a0
 +.nx-head button:last-child { color: #ededed; }
 +.nx-hero > .nx-shade { background: linear-gradient(to right, rgba(0, 0, 0, 0.74) 0%, rgba(0, 0, 0, 0.38) 45%, rgba(0, 0, 0, 0.05) 100%); }
 +.nx-hero .nx-tagline, .nx-ready { color: #d6d6d6; }
++.nx-gate { position: fixed; inset: 36px 0 0; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: #0b0b0b; color: #fff; }
++.nx-gate button { min-width: 280px; }
 diff --git a/apps/tauri/src-tauri/src/cosmetics.rs b/apps/tauri/src-tauri/src/cosmetics.rs
 new file mode 100644
-index 0000000..b7b3c23
+index 0000000..b9e5db9
 --- /dev/null
 +++ b/apps/tauri/src-tauri/src/cosmetics.rs
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,96 @@
 +use crate::{cosmetics_core as core, instances, launch};
 +use base64::Engine;
 +use serde::Deserialize;
@@ -10133,9 +10161,55 @@ index 0000000..b7b3c23
 +    };
 +    write(&game.join("CustomSkinLoader").join("NexusCosmetics"), &look)?;
 +    core::register(&game, group.as_deref())?;
++    let mut dirs = applied()?;
++    dirs.insert(game.display().to_string());
++    let data = serde_json::to_vec(&dirs).map_err(|e| e.to_string())?;
++    crate::modpack_core::write_atomic(&applied_file(), &data).map_err(|e| e.to_string())?;
 +    Ok(Some(fs::read_dir(game.join("mods")).is_ok_and(|mods| {
 +        mods.flatten().any(|f| { let n = f.file_name().to_string_lossy().to_lowercase(); n.contains("customskinloader") && n.ends_with(".jar") })
 +    })))
++}
++
++/// Remove a skin e a capa NEXUS do jogador em uma instância.
++/// `None`: a escolha da pasta foi cancelada.
++#[tauri::command]
++pub async fn cosmetics_remove(app: tauri::AppHandle, instance: Option<String>, name: String) -> Result<Option<bool>, String> {
++    let game = match instance {
++        Some(id) => {
++            if launch::is_running(id.clone()) { return Err("Feche o Minecraft antes.".into()); }
++            instances::game_dir(&id)?
++        }
++        None => {
++            let Some(chosen) = app.dialog().file().set_title("Pasta da instância").blocking_pick_folder() else { return Ok(None) };
++            chosen.into_path().map_err(|e| e.to_string())?
++        }
++    };
++    core::remove_profile(&game.join("CustomSkinLoader").join("NexusCosmetics"), name.trim()).map(Some)
++}
++
++fn applied_file() -> std::path::PathBuf {
++    crate::paths::data_dir().join("nexus-cosmetics.json")
++}
++
++/// Pastas de jogo onde já aplicamos cosméticos (inclui as do CurseForge).
++fn applied() -> Result<std::collections::BTreeSet<String>, String> {
++    match fs::read(applied_file()) {
++        Ok(d) => serde_json::from_slice(&d).map_err(|_| "A lista de cosméticos aplicados está ilegível.".into()),
++        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Default::default()),
++        Err(e) => Err(e.to_string()),
++    }
++}
++
++/// Remove o perfil do jogador de todas as pastas registradas. Devolve as falhas.
++#[tauri::command]
++pub async fn cosmetics_clear(name: String) -> Result<Vec<String>, String> {
++    Ok(applied()?
++        .into_iter()
++        .filter_map(|dir| {
++            let root = std::path::Path::new(&dir).join("CustomSkinLoader").join("NexusCosmetics");
++            core::remove_profile(&root, name.trim()).err().map(|e| format!("{dir}: {e}"))
++        })
++        .collect())
 +}
 +
 +/// Salva os arquivos que vão para o repositório do grupo.
@@ -10148,10 +10222,10 @@ index 0000000..b7b3c23
 +}
 diff --git a/apps/tauri/src-tauri/src/cosmetics_core.rs b/apps/tauri/src-tauri/src/cosmetics_core.rs
 new file mode 100644
-index 0000000..c39e08c
+index 0000000..2eb1d9b
 --- /dev/null
 +++ b/apps/tauri/src-tauri/src/cosmetics_core.rs
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,86 @@
 +//! Arquivos no formato CustomSkinAPI: `<nome>.json` + `textures/<sha256>`.
 +//! O mod CustomSkinLoader lê isso de uma pasta local ou de um endereço público.
 +use sha2::{Digest, Sha256};
@@ -10164,10 +10238,25 @@ index 0000000..c39e08c
 +    if ok { Ok(()) } else if cape { Err("A capa deve ser um PNG 64x32.".into()) } else { Err("A skin deve ser um PNG 64x64 ou 64x32.".into()) }
 +}
 +
-+pub fn write_profile(root: &Path, name: &str, slim: bool, skin: &[u8], cape: Option<&[u8]>) -> Result<(), String> {
++fn valid_name(name: &str) -> Result<(), String> {
 +    if name.is_empty() || name.len() > 16 || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
 +        return Err("Use o nome do jogo: até 16 letras, números ou _.".into());
 +    }
++    Ok(())
++}
++
++/// Apaga o perfil local do jogador. Devolve `false` se não havia nenhum.
++pub fn remove_profile(root: &Path, name: &str) -> Result<bool, String> {
++    valid_name(name)?;
++    match fs::remove_file(root.join(format!("{name}.json"))) {
++        Ok(()) => Ok(true),
++        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
++        Err(e) => Err(format!("Erro de arquivo: {e}")),
++    }
++}
++
++pub fn write_profile(root: &Path, name: &str, slim: bool, skin: &[u8], cape: Option<&[u8]>) -> Result<(), String> {
++    valid_name(name)?;
 +    png(skin, false)?;
 +    if let Some(c) = cape { png(c, true)?; }
 +    let io = |e: std::io::Error| format!("Erro de arquivo: {e}");
@@ -10212,6 +10301,9 @@ index 0000000..c39e08c
 +        assert!(d.join("textures").join(v["skins"]["slim"].as_str().unwrap()).is_file());
 +        assert!(write_profile(&d, "../x", true, &skin, None).is_err());
 +        assert!(write_profile(&d, "Ana", true, &skin, Some(&skin)).is_err()); // capa 64x64
++        assert!(remove_profile(&d, "../x").is_err());
++        assert!(remove_profile(&d, "Ana_1").unwrap());
++        assert!(!remove_profile(&d, "Ana_1").unwrap());
 +        skin.truncate(8);
 +        assert!(write_profile(&d, "Ana", true, &skin, None).is_err());
 +        register(&d, Some("https://exemplo.com/g")).unwrap();
@@ -10261,7 +10353,7 @@ index c3212b3..5feec98 100644
  mod discord;
  mod downloader;
  mod error;
-@@ -188,6 +200,18 @@ pub fn run() {
+@@ -188,6 +200,19 @@ pub fn run() {
              auth::auth_rename_offline,
              auth::auth_set_active,
              auth::auth_logout,
@@ -10274,9 +10366,10 @@ index c3212b3..5feec98 100644
 +            modpack_drive::drive_list,
 +            modpack_drive::drive_fetch,
 +            cosmetics::cosmetics_apply,
++            cosmetics::cosmetics_remove,
++            cosmetics::cosmetics_clear,
 +            cosmetics::cosmetics_share,
 +            modpack_publish::modpack_analyze,
-+            modpack_publish::modpack_publish,
              skins::skins_list,
              skins::skins_add,
              skins::skins_delete,
@@ -10366,10 +10459,10 @@ index 0000000..a998cb8
 +}
 diff --git a/apps/tauri/src-tauri/src/modpack_core.rs b/apps/tauri/src-tauri/src/modpack_core.rs
 new file mode 100644
-index 0000000..b9f65d2
+index 0000000..53ef146
 --- /dev/null
 +++ b/apps/tauri/src-tauri/src/modpack_core.rs
-@@ -0,0 +1,199 @@
+@@ -0,0 +1,252 @@
 +//! Manifesto e publicação local de modpacks. Só as pastas de ROOTS entram,
 +//! então saves, options.txt e outros arquivos pessoais nunca são publicados.
 +use serde::{Deserialize, Serialize};
@@ -10532,12 +10625,65 @@ index 0000000..b9f65d2
 +    Ok(manifest)
 +}
 +
++/// Última versão cujo ZIP foi gerado e conferido. Só ela serve de base da comparação:
++/// um manifesto sem ZIP nunca chegou a ninguém.
++pub fn exported(dir: &Path) -> io::Result<Option<Manifest>> {
++    match fs::read_to_string(dir.join(STORE).join("exported")) {
++        Ok(v) => Ok(Some(serde_json::from_slice(&fs::read(dir.join(STORE).join("versions").join(format!("{}.json", v.trim())))?)?)),
++        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
++        Err(e) => Err(e),
++    }
++}
++
++pub fn mark_exported(dir: &Path, version: &str) -> io::Result<()> {
++    write_atomic(&dir.join(STORE).join("exported"), version.as_bytes())
++}
++
++/// Publica, ou reaproveita a última versão se ela for a pedida e a pasta não mudou.
++pub fn ensure_published(dir: &Path, meta: Meta, reviewed: &str) -> Result<Manifest, String> {
++    match latest(dir).map_err(|e| format!("Manifesto ilegível: {e}"))? {
++        Some(m) if m.meta.version == meta.version => {
++            let now = digest(&scan(dir).map_err(|e| e.to_string())?);
++            if now != reviewed || digest(&m.files) != now {
++                return Err("A pasta mudou. Analise de novo e use um número de versão novo.".into());
++            }
++            Ok(m)
++        }
++        _ => publish(dir, meta, reviewed),
++    }
++}
++
 +#[cfg(test)]
 +mod tests {
 +    use super::*;
 +    fn put(d: &Path, p: &str, s: &str) { fs::create_dir_all(d.join(p).parent().unwrap()).unwrap(); fs::write(d.join(p), s).unwrap(); }
 +    fn meta(v: &str) -> Meta { Meta { id: "a".into(), name: "A".into(), version: v.into(), minecraft: "1.20.1".into(), loader: "fabric".into() } }
 +    fn go(d: &Path, v: &str) -> Result<Manifest, String> { publish(d, meta(v), &digest(&scan(d).unwrap())) }
++
++    #[test]
++    fn primeira_publicacao_curseforge() {
++        let d = std::env::temp_dir().join(format!("Fantasy MC - Allonsy V2 {}", std::process::id()));
++        let _ = fs::remove_dir_all(&d);
++        put(&d, "minecraftinstance.json", r#"{"name":"Fantasy MC - Allonsy V2","gameVersion":"1.21.1","baseModLoader":{"name":"fabric-0.16.0-1.21.1"}}"#);
++        put(&d, "mods/fabric-api.jar", "a"); put(&d, "config/sub/x.json", "1"); put(&d, "shaderpacks/s.zip", "s");
++        put(&d, "saves/w/level.dat", "mundo");
++        let files = scan(&d).unwrap();
++        assert!(exported(&d).unwrap().is_none());
++        assert_eq!((diff(&[], &files).added.len(), diff(&[], &files).unchanged), (3, 0));
++        // Registro local sem ZIP (o caso do erro): continua não exportado.
++        let reviewed = digest(&files);
++        ensure_published(&d, meta("1.0.0"), &reviewed).unwrap();
++        assert!(exported(&d).unwrap().is_none());
++        // Tentar de novo reaproveita a mesma versão.
++        ensure_published(&d, meta("1.0.0"), &reviewed).unwrap();
++        mark_exported(&d, "1.0.0").unwrap();
++        put(&d, "mods/novo.jar", "n");
++        let base = exported(&d).unwrap().unwrap();
++        let c = diff(&base.files, &scan(&d).unwrap());
++        assert_eq!((c.added.len(), c.unchanged), (1, 3));
++        assert!(ensure_published(&d, meta("1.0.0"), &digest(&scan(&d).unwrap())).is_err());
++        fs::remove_dir_all(d).unwrap();
++    }
 +
 +    #[test]
 +    fn fluxo_completo() {
@@ -10571,10 +10717,10 @@ index 0000000..b9f65d2
 +}
 diff --git a/apps/tauri/src-tauri/src/modpack_drive.rs b/apps/tauri/src-tauri/src/modpack_drive.rs
 new file mode 100644
-index 0000000..8e3ac38
+index 0000000..cb961ad
 --- /dev/null
 +++ b/apps/tauri/src-tauri/src/modpack_drive.rs
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,157 @@
 +//! Distribuição simples: ZIP + catalog.json em links públicos do Google Drive.
 +use crate::modpack_core::{hash, write_atomic};
 +use crate::modpack_install::{offer_from, Offer};
@@ -10624,12 +10770,57 @@ index 0000000..8e3ac38
 +#[derive(Serialize)]
 +pub struct Prepared { folder: String, needs_link: bool }
 +
-+/// Gera modpack.zip, o SHA-256 e o catalog.json de uma vez. O link do ZIP é lembrado
-+/// por modpack: substituindo o mesmo arquivo no Drive, ele não muda.
++#[derive(serde::Serialize, serde::Deserialize)]
++struct LastExport { id: String, version: String, folder: PathBuf, sha256: String }
++
++/// Gera o modpack.zip e, quando o link do Drive é conhecido, o catalog.json.
++/// A etapa do catálogo reaproveita o mesmo ZIP: recriá-lo poderia mudar o SHA-256
++/// do arquivo que já foi enviado.
 +#[tauri::command]
-+pub async fn drive_prepare(app: tauri::AppHandle, zip_link: Option<String>) -> Result<Option<Prepared>, String> {
++pub async fn drive_prepare(app: tauri::AppHandle, zip_link: Option<String>, meta: Option<crate::modpack_core::Meta>, digest: Option<String>) -> Result<Option<Prepared>, String> {
 +    let source = modpack_publish::picked()?;
-+    let m = modpack_player::published(&source)?;
++    let record = paths::data_dir().join("modpacks-drive-last.json");
++    let mut reuse = None;
++    if meta.is_none() {
++        let m = modpack_player::published(&source)?;
++        reuse = fs::read(&record).ok()
++            .and_then(|d| serde_json::from_slice::<LastExport>(&d).ok())
++            .filter(|l| l.id == m.meta.id && l.version == m.meta.version)
++            .filter(|l| hash(&l.folder.join("modpack.zip")).is_ok_and(|(h, _)| h == l.sha256));
++    }
++    let (folder, sha256, m) = match reuse {
++        Some(l) => (l.folder, l.sha256, modpack_player::published(&source)?),
++        None => {
++            // O destino vem primeiro: cancelar não grava nada na instância.
++            let Some(base) = app.dialog().file().set_title("Onde salvar os arquivos para o Drive").blocking_pick_folder() else { return Ok(None) };
++            if let (Some(meta), Some(digest)) = (meta, digest) {
++                crate::modpack_core::ensure_published(&source, meta, &digest)?;
++            }
++            let m = modpack_player::published(&source)?;
++            let name: String = m.meta.name.chars().map(|c| if c.is_alphanumeric() || c == '-' { c } else { '_' }).take(40).collect();
++            let leaf = format!("{name}-{}", m.meta.version);
++            let mut folder = base.into_path().map_err(|e| e.to_string())?;
++            // Escolher a própria pasta da versão não cria outra dentro dela.
++            if !folder.file_name().is_some_and(|f| f == leaf.as_str()) { folder = folder.join(&leaf); }
++            fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
++            // O catálogo antigo sai primeiro: uma falha nunca deixa um par que não combina.
++            let _ = fs::remove_file(folder.join("catalog.json"));
++            let zip = folder.join("modpack.zip");
++            let part = folder.join("modpack.zip.part");
++            let built = modpack_zip::export(&source, &part)
++                .and_then(|_| modpack_zip::verify(&source, &part))
++                .and_then(|_| fs::rename(&part, &zip).map_err(|e| format!("Não foi possível substituir o ZIP (ele pode estar aberto em outro programa): {e}")));
++            if let Err(e) = built {
++                let _ = fs::remove_file(&part);
++                return Err(e);
++            }
++            let sha256 = hash(&zip).map_err(|e| e.to_string())?.0;
++            let last = LastExport { id: m.meta.id.clone(), version: m.meta.version.clone(), folder: folder.clone(), sha256: sha256.clone() };
++            write_atomic(&record, &serde_json::to_vec(&last).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
++            crate::modpack_core::mark_exported(&source, &m.meta.version).map_err(|e| e.to_string())?;
++            (folder, sha256, m)
++        }
++    };
 +    let saved = paths::data_dir().join("modpacks-drive-admin.json");
 +    let mut known: BTreeMap<String, String> = match fs::read(&saved) {
 +        Ok(d) => serde_json::from_slice(&d).map_err(|_| "Os links salvos estão ilegíveis.")?,
@@ -10640,22 +10831,12 @@ index 0000000..8e3ac38
 +        known.insert(m.meta.id.clone(), link);
 +        write_atomic(&saved, &serde_json::to_vec(&known).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
 +    }
-+    let Some(base) = app.dialog().file().set_title("Onde salvar os arquivos para o Drive").blocking_pick_folder() else { return Ok(None) };
-+    let name: String = m.meta.name.chars().map(|c| if c.is_alphanumeric() || c == '-' { c } else { '_' }).take(40).collect();
-+    let folder = base.into_path().map_err(|e| e.to_string())?.join(format!("{name}-{}", m.meta.version));
-+    fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-+    // O catálogo antigo sai primeiro: uma falha nunca deixa um par que não combina.
-+    let catalog_file = folder.join("catalog.json");
-+    let _ = fs::remove_file(&catalog_file);
-+    let zip = folder.join("modpack.zip");
-+    modpack_zip::export(&source, &zip)?;
-+    let sha256 = hash(&zip).map_err(|e| e.to_string())?.0;
 +    let download = known.get(&m.meta.id).cloned().unwrap_or_default();
 +    let needs_link = download.is_empty();
 +    if !needs_link {
 +        let c = Catalog { id: m.meta.id, name: m.meta.name, version: m.meta.version, sha256, download };
 +        let data = serde_json::to_vec_pretty(&c).map_err(|e| e.to_string())?;
-+        write_atomic(&catalog_file, &data).map_err(|e| e.to_string())?;
++        write_atomic(&folder.join("catalog.json"), &data).map_err(|e| e.to_string())?;
 +    }
 +    Ok(Some(Prepared { folder: folder.display().to_string(), needs_link }))
 +}
@@ -11011,7 +11192,7 @@ index 0000000..b5cb80b
 +}
 diff --git a/apps/tauri/src-tauri/src/modpack_publish.rs b/apps/tauri/src-tauri/src/modpack_publish.rs
 new file mode 100644
-index 0000000..d240d65
+index 0000000..b923eed
 --- /dev/null
 +++ b/apps/tauri/src-tauri/src/modpack_publish.rs
 @@ -0,0 +1,46 @@
@@ -11024,7 +11205,7 @@ index 0000000..d240d65
 +static PICKED: Mutex<Option<PathBuf>> = Mutex::new(None);
 +
 +#[derive(Serialize)]
-+pub struct Review { folder: String, digest: String, changes: Changes, last: Option<Meta>, history: Vec<String>, curseforge: Option<Meta> }
++pub struct Review { folder: String, digest: String, changes: Changes, last: Option<Meta>, history: Vec<String>, files: Vec<String>, pending: bool, stale: bool, curseforge: Option<Meta> }
 +
 +#[tauri::command]
 +pub async fn modpack_analyze(app: tauri::AppHandle, pick: bool) -> Result<Option<Review>, String> {
@@ -11041,20 +11222,20 @@ index 0000000..d240d65
 +    let Some(dir) = PICKED.lock().map_err(|e| e.to_string())?.clone() else { return Ok(None) };
 +    let files = core::scan(&dir).map_err(|e| format!("Erro ao ler a pasta: {e}"))?;
 +    let last = core::latest(&dir).map_err(|e| format!("Manifesto ilegível: {e}"))?;
++    let sent = core::exported(&dir).map_err(|e| format!("Manifesto ilegível: {e}"))?;
++    let pending = last.as_ref().is_some_and(|l| sent.as_ref().map_or(true, |s| s.meta.version != l.meta.version));
++    let stale = last.as_ref().is_some_and(|l| core::digest(&l.files) != core::digest(&files));
 +    Ok(Some(Review {
 +        folder: dir.display().to_string(),
 +        digest: core::digest(&files),
-+        changes: core::diff(last.as_ref().map_or(&[][..], |m| &m.files), &files),
++        changes: core::diff(sent.as_ref().map_or(&[][..], |m| &m.files), &files),
++        files: files.iter().map(|f| f.path.clone()).collect(),
++        pending,
++        stale,
 +        last: last.map(|m| m.meta),
 +        history: core::history(&dir),
 +        curseforge: core::curseforge(&dir),
 +    }))
-+}
-+
-+#[tauri::command]
-+pub async fn modpack_publish(meta: Meta, digest: String) -> Result<(), String> {
-+    let dir = PICKED.lock().map_err(|e| e.to_string())?.clone().ok_or("Selecione a pasta primeiro.")?;
-+    core::publish(&dir, meta, &digest).map(|_| ())
 +}
 +
 +/// Pasta de modpack escolhida pelo administrador nesta sessão.
@@ -11308,10 +11489,10 @@ index 0000000..1ba5d9c
 +}
 diff --git a/apps/tauri/src-tauri/src/modpack_zip.rs b/apps/tauri/src-tauri/src/modpack_zip.rs
 new file mode 100644
-index 0000000..f3cf0c7
+index 0000000..b439e1f
 --- /dev/null
 +++ b/apps/tauri/src-tauri/src/modpack_zip.rs
-@@ -0,0 +1,79 @@
+@@ -0,0 +1,127 @@
 +//! ZIP de uma publicação: só o manifesto atual e os objetos que ele usa.
 +use crate::modpack_core::hash;
 +use crate::modpack_player::published;
@@ -11389,6 +11570,54 @@ index 0000000..f3cf0c7
 +        assert_eq!(drive_id("https://drive.google.com/file/d/1AbC_defGHIjk/view?usp=sharing").unwrap(), "1AbC_defGHIjk");
 +        assert!(drive_id("https://exemplo.com/d/1AbC_defGHIjk").is_err());
 +        fs::remove_dir_all(root).unwrap();
++    }
++}
++
++/// Relê o ZIP e confere o SHA-256 de cada arquivo publicado.
++pub fn verify(dir: &Path, zip_path: &Path) -> Result<(), String> {
++    use sha2::{Digest, Sha256};
++    let bad = |what: &str| format!("ZIP corrompido ou incompleto: {what}");
++    let file = fs::File::open(zip_path).map_err(|e| e.to_string())?;
++    let mut archive = zip::ZipArchive::new(file).map_err(|_| bad("índice ilegível"))?;
++    archive.by_name(".nexus/manifest.json").map_err(|_| bad("sem manifesto"))?;
++    let mut seen = std::collections::HashSet::new();
++    for f in published(dir)?.files {
++        if !seen.insert(f.sha256.clone()) { continue; }
++        let mut entry = archive.by_name(&format!(".nexus/objects/{}", f.sha256)).map_err(|_| bad(&f.path))?;
++        let mut sha = Sha256::new();
++        let mut buf = vec![0u8; 65536];
++        loop {
++            let n = io::Read::read(&mut entry, &mut buf).map_err(|_| bad(&f.path))?;
++            if n == 0 { break; }
++            sha.update(&buf[..n]);
++        }
++        if hex::encode(sha.finalize()) != f.sha256 { return Err(bad(&f.path)); }
++    }
++    Ok(())
++}
++
++#[cfg(test)]
++mod verify_tests {
++    use super::*;
++    use crate::modpack_core as core;
++
++    #[test]
++    fn zip_conferido_e_substituido() {
++        let d = std::env::temp_dir().join(format!("nxz-{}", std::process::id()));
++        let _ = fs::remove_dir_all(&d);
++        fs::create_dir_all(d.join("mods")).unwrap();
++        fs::write(d.join("mods/a.jar"), "a").unwrap();
++        let meta = core::Meta { id: "a".into(), name: "A".into(), version: "1.0.0".into(), minecraft: "1.21.1".into(), loader: "fabric".into() };
++        core::publish(&d, meta, &core::digest(&core::scan(&d).unwrap())).unwrap();
++        let (part, zip) = (d.join("m.zip.part"), d.join("m.zip"));
++        fs::write(&zip, "antigo").unwrap();
++        export(&d, &part).unwrap();
++        verify(&d, &part).unwrap();
++        fs::rename(&part, &zip).unwrap(); // substitui o existente, inclusive no Windows
++        verify(&d, &zip).unwrap();
++        fs::write(&zip, "lixo").unwrap();
++        assert!(verify(&d, &zip).is_err());
++        fs::remove_dir_all(d).unwrap();
 +    }
 +}
 diff --git a/apps/tauri/src-tauri/tauri.nexus.conf.json b/apps/tauri/src-tauri/tauri.nexus.conf.json
@@ -11533,4 +11762,97 @@ index 0000000..1fc0a86
 +    "followersWord": "seguidores",
 +    "universal": "universal"
 +  }
++}
+diff --git a/apps/renderer/src/renderer/src/components/IdentityGate.tsx b/apps/renderer/src/renderer/src/components/IdentityGate.tsx
+new file mode 100644
+index 0000000..9c35be5
+--- /dev/null
++++ b/apps/renderer/src/renderer/src/components/IdentityGate.tsx
+@@ -0,0 +1,87 @@
++import { invoke } from '@tauri-apps/api/core'
++import { useLocation, useNavigate } from '@tanstack/react-router'
++import { useEffect, useState } from 'react'
++
++import { useInstances } from '@/hooks/use-instances'
++import { api } from '@/lib/api'
++
++type Account = Awaited<ReturnType<typeof api.auth.active>>
++
++// Pergunta como entrar enquanto não houver conta, e apaga cosméticos offline
++// antigos quando a conta ativa é Microsoft.
++export function IdentityGate() {
++  const path = useLocation().pathname
++  const navigate = useNavigate()
++  const { data: instances = [] } = useInstances()
++  const [account, setAccount] = useState<Account | undefined>(undefined)
++
++  const [error, setError] = useState('')
++  const [clearError, setClearError] = useState('')
++  const [attempt, setAttempt] = useState(0)
++
++  useEffect(() => {
++    let alive = true
++    setError('')
++    api.auth
++      .active()
++      .then((a) => alive && setAccount(a ?? null))
++      .catch((e) => alive && setError(String(e)))
++    return () => {
++      alive = false
++    }
++  }, [path, attempt])
++
++  const official = account?.type === 'microsoft' ? account.username : null
++  useEffect(() => {
++    if (!official) return
++    const jobs = instances.map((i) => invoke('cosmetics_remove', { name: official, instance: i.id }))
++    jobs.push(
++      invoke<string[]>('cosmetics_clear', { name: official }).then((failed) => {
++        if (failed.length) throw new Error(failed.join('; '))
++      })
++    )
++    void Promise.all(jobs).then(
++      () => setClearError(''),
++      (e) => setClearError(String(e))
++    )
++  }, [official, instances])
++
++  if (path.startsWith('/account')) return null
++  // Falha na consulta: avisa e permite tentar de novo, em vez de sumir.
++  if (error)
++    return (
++      <div className="nx-gate" role="alert">
++        <h1>Não foi possível ler sua conta</h1>
++        <p>{error}</p>
++        <button className="nx-primary" onClick={() => setAttempt((n) => n + 1)}>
++          Tentar novamente
++        </button>
++        <button className="nx-secondary" onClick={() => void navigate({ to: '/account' })}>
++          Abrir Contas
++        </button>
++      </div>
++    )
++  if (account === undefined)
++    return (
++      <div className="nx-gate" role="status">
++        Carregando…
++      </div>
++    )
++  if (account !== null)
++    return clearError ? (
++      <p className="nx-err" role="alert">
++        Não foi possível remover os cosméticos offline: {clearError}
++      </p>
++    ) : null
++  return (
++    <div className="nx-gate" role="dialog" aria-modal="true" aria-label="Como deseja entrar?">
++      <h1>Como deseja entrar?</h1>
++      <button className="nx-primary" onClick={() => void navigate({ to: '/account' })}>
++        Entrar com conta Microsoft
++      </button>
++      <button className="nx-secondary" onClick={() => void navigate({ to: '/account' })}>
++        Continuar sem conta
++      </button>
++    </div>
++  )
 +}
